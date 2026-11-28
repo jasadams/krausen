@@ -456,10 +456,12 @@ async function holdContextCheck(page: import('@playwright/test').Page, fulfil: (
   let holding = true;
   let first = true;
   const answered: Promise<void>[] = [];
+  let arrivals = 0;
   await page.route('**/leptos-api/get_user_context*', async route => {
     const mine = options.holdAll ? holding : first;
     if (!mine) { await route.continue(); return; }
     first = false;
+    arrivals += 1;
     const answer = (async () => {
       const response = await route.fetch();
       seen();
@@ -470,8 +472,8 @@ async function holdContextCheck(page: import('@playwright/test').Page, fulfil: (
     await answer;
     completed();
   });
-  if (options.holdAll) void held.then(() => Promise.all(answered)).then(() => completed());
-  return { release, started, finished, settle: () => { holding = false; } };
+  if (options.holdAll) void held.then(() => Promise.allSettled(answered)).then(() => completed());
+  return { release, started, finished, settle: () => { holding = false; }, arrivals: () => arrivals };
 }
 // Invisible content is neither focusable (Tab and click cannot enter it) nor in the accessibility tree.
 async function expectEditorInvisibleAndUnreachable(page: import('@playwright/test').Page, pressTab: boolean) {
@@ -653,9 +655,9 @@ async function answerHistoryForbiddenAround(
     // sends is the one the editor counts cannot depend on the order they reach the page.
     check = await holdContextCheck(page, (route, response) => route.fulfill({ response }), { holdAll: true });
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-    await check.started;
-    await frames();
-    // Settled: everything the event sends has arrived; later requests (the Brews panel's own) pass.
+    // One focus event sends exactly two context requests: the re-check and the focus revalidation.
+    await expect.poll(() => check!.arrivals()).toBe(2);
+    // Settled: both have arrived and are held; later requests (the Brews panel's own) pass.
     check.settle();
     await expect(page.getByText('Checking access…', { exact: true })).toBeVisible();
     if (order === 'while the check runs') {

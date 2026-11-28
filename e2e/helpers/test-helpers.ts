@@ -759,6 +759,20 @@ export async function createEquipmentProfile(
 }
 
 /**
+ * Make the equipment profile the workspace default, or clear that, through the Equipment manager.
+ * The default is workspace state: a test that sets it clears it again before it ends.
+ */
+export async function setDefaultEquipment(page: Page, profileId: string, on: boolean): Promise<void> {
+  await page.goto(`/equipment?profile=${profileId}`);
+  const toggle = page.getByRole('switch', { name: 'Default equipment' });
+  if ((await toggle.getAttribute('aria-checked')) !== String(on)) {
+    await toggle.click();
+    await page.getByRole('button', { name: 'Save profile' }).click();
+    await page.getByRole('status').filter({ hasText: 'Profile saved.' }).waitFor();
+  }
+}
+
+/**
  * Open the compact account popup in `scope` (a page or navigation container)
  * and return the one open native popup. The trigger name is "Account menu, <name>".
  */

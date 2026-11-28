@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { DEFAULT_TEST_USER, createEquipmentProfile, createSecondUser, db, getDefaultWorkspaceId, loginUser, setAccountTheme, sqlText, walCheckpoint } from '../../helpers/test-helpers';
+import { DEFAULT_TEST_USER, createEquipmentProfile, createSecondUser, db, getDefaultWorkspaceId, loginUser, setAccountTheme, setDefaultEquipment, sqlText, walCheckpoint } from '../../helpers/test-helpers';
 
 test.beforeEach(async ({ page }) => {
   // The saved appearance is shared account state: start every test from Light.
@@ -338,17 +338,8 @@ test('an untouched import page leaves without a guard', async ({ page }) => {
 test('an import page showing the workspace default equipment still leaves without a guard', async ({ page }) => {
   const name = `Import default ${Date.now()}`;
   const profileId = await createEquipmentProfile(page, name, { 'profile-mash-efficiency': '75' });
-  const setDefault = async (on: boolean) => {
-    await page.goto(`/equipment?profile=${profileId}`);
-    const toggle = page.getByRole('switch', { name: 'Default equipment' });
-    if ((await toggle.getAttribute('aria-checked')) !== String(on)) {
-      await toggle.click();
-      await page.getByRole('button', { name: 'Save profile' }).click();
-      await expect(page.getByRole('status').filter({ hasText: 'Profile saved.' })).toBeVisible();
-    }
-  };
   try {
-    await setDefault(true);
+    await setDefaultEquipment(page, profileId, true);
     await page.goto('/beerxml');
     await expect(page.getByLabel('Equipment profile', { exact: true })).toHaveValue(profileId);
     await page.getByRole('link', { name: 'Cancel' }).click();
@@ -356,7 +347,7 @@ test('an import page showing the workspace default equipment still leaves withou
     await expect(page.getByRole('dialog', { name: 'Unsaved task changes' })).toHaveCount(0);
   } finally {
     // The default is workspace state: leave none behind for the rest of the shard.
-    await setDefault(false);
+    await setDefaultEquipment(page, profileId, false);
   }
 });
 
