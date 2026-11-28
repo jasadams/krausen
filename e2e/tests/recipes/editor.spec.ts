@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { DEFAULT_TEST_USER, createEquipmentProfile, createSecondUser, db, getDefaultUserId, getDefaultWorkspaceId, loginUser, openAccount, openSettings, seedWorkspace, setAccountTheme, setAppearance, walCheckpoint } from '../../helpers/test-helpers';
+import { DEFAULT_TEST_USER, createEquipmentProfile, createSecondUser, db, getDefaultUserId, getDefaultWorkspaceId, loginUser, openAccount, openSettings, seedWorkspace, setAccountTheme, setAppearance, setDefaultEquipment, walCheckpoint } from '../../helpers/test-helpers';
 
 test.beforeEach(async ({ page }) => {
   // The saved appearance is shared account state: start every test from Light.
@@ -3163,37 +3163,20 @@ test('equipment profiles can be saved with every field of the spec, made the def
     await expect(page.getByTestId('vessel-warnings')).toContainText('Sparge vessel overfilled');
   } finally {
     // The default is workspace state: leave none behind for the rest of the shard.
-    if (profileId) {
-      await page.goto(`/equipment?profile=${profileId}`);
-      const toggle = page.getByRole('switch', { name: 'Default equipment' });
-      if ((await toggle.getAttribute('aria-checked')) === 'true') {
-        await toggle.click();
-        await page.getByRole('button', { name: 'Save profile' }).click();
-        await expect(page.getByRole('status').filter({ hasText: 'Profile saved.' })).toBeVisible();
-      }
-    }
+    if (profileId) await setDefaultEquipment(page, profileId, false);
   }
 });
 
 test('equipment profiles can be saved as the default: an unspecified new recipe adopts it, a recipe-only choice stays', async ({ page, context }) => {
   const name = `Default adoption ${Date.now()}`;
   let profileId = '';
-  const setDefault = async (target: import('@playwright/test').Page, on: boolean) => {
-    await target.goto(`/equipment?profile=${profileId}`);
-    const toggle = target.getByRole('switch', { name: 'Default equipment' });
-    if ((await toggle.getAttribute('aria-checked')) !== String(on)) {
-      await toggle.click();
-      await target.getByRole('button', { name: 'Save profile' }).click();
-      await expect(target.getByRole('status').filter({ hasText: 'Profile saved.' })).toBeVisible();
-    }
-  };
   try {
     profileId = await createEquipmentProfile(page, name, PROFILE_VALUES, 'natural');
     // The editor opens while no default exists, so it cannot know about one chosen later.
     await page.goto('/recipe-editor/new');
     await page.getByLabel('Recipe name', { exact: true }).fill(`Adopts ${Date.now()}`);
     const other = await context.newPage();
-    await setDefault(other, true);
+    await setDefaultEquipment(other, profileId, true);
     await other.close();
     await page.getByRole('button', { name: /^Save (recipe|changes)$/ }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Saved revision 1' })).toBeVisible();
@@ -3208,11 +3191,11 @@ test('equipment profiles can be saved as the default: an unspecified new recipe 
     await expect(page.getByLabel('Equipment profile', { exact: true })).toHaveValue(profileId);
     // Saving to leave still leaves when the server applied the default: take the default away,
     // open a new recipe with none, restore it from another tab, then Save and leave.
-    await setDefault(page, false);
+    await setDefaultEquipment(page, profileId, false);
     await page.goto('/recipe-editor/new');
     await page.getByLabel('Recipe name', { exact: true }).fill(`Leaves ${Date.now()}`);
     const second = await context.newPage();
-    await setDefault(second, true);
+    await setDefaultEquipment(second, profileId, true);
     await second.close();
     await openSettings(page);
     await page.getByRole('dialog', { name: 'Unsaved recipe changes' }).getByRole('button', { name: 'Save and leave', exact: true }).click();
@@ -3229,7 +3212,7 @@ test('equipment profiles can be saved as the default: an unspecified new recipe 
     await expect(page.getByLabel('Equipment profile', { exact: true })).toHaveValue('recipe-only');
   } finally {
     // The default is workspace state: leave none behind for the rest of the shard.
-    if (profileId) await setDefault(page, false);
+    if (profileId) await setDefaultEquipment(page, profileId, false);
   }
 });
 

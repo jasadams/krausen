@@ -198,6 +198,15 @@ fn inputs_changed(source: &str, number: &str, colour: &str, efficiency: &str, pr
         || profile != baseline_profile
 }
 
+/// The selected profile and the baseline after a first-page profile list arrives. The baseline
+/// becomes the workspace default (none when there is none). An untouched selection (still the old
+/// baseline) follows it, unless a preview or a sent request already owns the choice.
+fn profile_after_list(selected: &str, baseline: &str, default: Option<&str>, may_follow: bool) -> (String, String) {
+    let new_baseline = default.unwrap_or_default().to_owned();
+    let selected = if selected == baseline && may_follow { new_baseline.clone() } else { selected.to_owned() };
+    (selected, new_baseline)
+}
+
 /// The page owns the task; the shared guard only reads this summary. Retained
 /// unknown work is not a dirty draft and is never described as cancellable.
 fn import_task_state(
@@ -439,17 +448,16 @@ fn BeerXmlForm(identity: OperationIntent) -> impl IntoView {
                     profiles.update(|items| items.extend(page.items));
                 } else {
                     // An import with no chosen profile uses the workspace default, so show it chosen.
-                    if let Some(default) = &page.default_profile {
-                        // The default is the page's starting point, so it moves with the baseline.
-                        let untouched = selected_profile.get_untracked() == baseline_profile.get_untracked();
-                        baseline_profile.set(default.profile_id.clone());
-                        if untouched
-                            && preview.get_untracked().is_none()
-                            && pending.get_untracked().is_none()
-                        {
-                            selected_profile.set(default.profile_id.clone());
-                        }
-                    }
+                    // The default is the page's starting point, so it moves with the baseline; a
+                    // profile the brewer chose stays chosen and keeps the page changed.
+                    let (selected, baseline) = profile_after_list(
+                        &selected_profile.get_untracked(),
+                        &baseline_profile.get_untracked(),
+                        page.default_profile.as_ref().map(|profile| profile.profile_id.as_str()),
+                        preview.get_untracked().is_none() && pending.get_untracked().is_none(),
+                    );
+                    baseline_profile.set(baseline);
+                    selected_profile.set(selected);
                     profiles.set(page.items);
                 }
                 profile_cursor.set(page.next_cursor);
@@ -1372,6 +1380,26 @@ mod tests {
         assert!(inputs_changed("", "1", "", "", "other", "default"));
         assert!(inputs_changed("", "1", "", "", "", "default"));
         assert!(inputs_changed("", "1", "", "", "other", ""));
+    }
+
+    #[test]
+    fn the_profile_list_moves_an_untouched_selection_with_the_default() {
+        // First list with a default: the untouched page shows it, and showing it is not a change.
+        assert_eq!(profile_after_list("", "", Some("a"), true), ("a".into(), "a".into()));
+        // A later list finds the default changed or gone: an untouched page follows it.
+        assert_eq!(profile_after_list("a", "a", Some("b"), true), ("b".into(), "b".into()));
+        assert_eq!(profile_after_list("a", "a", None, true), (String::new(), String::new()));
+        // A profile the brewer chose (or chose to clear) stays; only the baseline moves.
+        assert_eq!(profile_after_list("x", "a", Some("b"), true), ("x".into(), "b".into()));
+        assert_eq!(profile_after_list("", "a", Some("b"), true), (String::new(), "b".into()));
+        assert_eq!(profile_after_list("x", "a", None, true), ("x".into(), String::new()));
+        // A preview or a sent request owns the choice: the selection is not moved.
+        assert_eq!(profile_after_list("", "", Some("a"), false), (String::new(), "a".into()));
+        // Untouched against the new baseline is not a change; the chosen profile is.
+        let (selected, baseline) = profile_after_list("", "", Some("a"), true);
+        assert!(!inputs_changed("", "1", "", "", &selected, &baseline));
+        let (selected, baseline) = profile_after_list("x", "a", Some("b"), true);
+        assert!(inputs_changed("", "1", "", "", &selected, &baseline));
     }
 
     #[test]

@@ -374,10 +374,9 @@ export async function loginUser(
   }
 
   // Signed in once the app has left the login page and its `/` redirect has landed (session cookies
-  // are set by then). The landing page is still loading its own data; wait for that to finish so a
-  // later `goto` and its `waitForResponse` cannot pick up a response that belongs to the landing page.
+  // are set by then). The landing page may still be loading its own data: a test that goes on to
+  // wait for a response must not take one that belongs to the page it is leaving.
   await page.waitForURL(url => url.pathname !== '/' && !url.pathname.startsWith('/login'), { timeout: 15000 });
-  await page.waitForLoadState('networkidle');
 }
 
 export const DEFAULT_TEST_USER = { email: 'local@localhost', password: 'TestPassword1234' };
