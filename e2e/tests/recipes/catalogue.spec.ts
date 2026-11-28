@@ -456,7 +456,9 @@ test('library entries support edit, archive, restore and lost-response retry', a
   await create.getByRole('button', { name: 'Retry previous request' }).click();
   await retrySearch;
   await expect(picker).toBeVisible();
-  await page.unroute('**/leptos-api/execute_ingredient_command*');
+  // The routes stay installed: each handler loses one response and then continues every request, and
+  // the newest handler always sees a request first. Unrouting here, just as the page sends its
+  // follow-up context check, can strand that request in the browser and the list never refreshes.
   await expect(picker.getByRole('button', { name: entryName })).toHaveCount(1);
   expect(createRequests).toHaveLength(2);
   expect(createRequests[1].request_id).toBe(createRequests[0].request_id);
@@ -488,7 +490,6 @@ test('library entries support edit, archive, restore and lost-response retry', a
   const editSearch = waitForCatalogueSearch(page);
   await edit.getByRole('button', { name: 'Retry previous request' }).click();
   await editSearch;
-  await page.unroute('**/leptos-api/execute_ingredient_command*');
   await expect(picker).toBeVisible();
   await expect(
     picker.locator('.k-catalogue-item', { hasText: entryName }).getByText(/9\.5 EBC/),
@@ -521,7 +522,6 @@ test('library entries support edit, archive, restore and lost-response retry', a
   const archiveSearch = waitForCatalogueSearch(page);
   await archiveRetry.click();
   await archiveSearch;
-  await page.unroute('**/leptos-api/execute_ingredient_command*');
   await expect(picker.getByRole('button', { name: entryName })).toHaveCount(1);
   await expect(
     picker.locator('.k-catalogue-item', { hasText: entryName }).getByText('Archived'),
@@ -558,7 +558,6 @@ test('library entries support edit, archive, restore and lost-response retry', a
   const restoreSearch = waitForCatalogueSearch(page);
   await restoreRetry.click();
   await restoreSearch;
-  await page.unroute('**/leptos-api/execute_ingredient_command*');
   await expect(
     picker.locator('.k-catalogue-item', { hasText: entryName }).getByText('Your library'),
   ).toBeVisible();
