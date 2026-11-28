@@ -441,26 +441,37 @@ test('a later access re-check never restores the focus recorded by an earlier on
 // KRA-61 (UX-007, ACC-002): returning to the window starts an access re-check. While it runs the
 // editor content stays laid out (invisible, unfocusable, out of the accessibility tree) so the scroll
 // position and the focused control survive a check that passes; a denial hides it at once.
-async function holdContextCheck(page: import('@playwright/test').Page, fulfil: (route: import('@playwright/test').Route, response: import('@playwright/test').APIResponse) => Promise<void>) {
+async function holdContextCheck(page: import('@playwright/test').Page, fulfil: (route: import('@playwright/test').Route, response: import('@playwright/test').APIResponse) => Promise<void>, options: { holdAll?: boolean } = {}) {
   let release!: () => void;
   const held = new Promise<void>(resolve => { release = resolve; });
   let seen!: () => void;
   const started = new Promise<void>(resolve => { seen = resolve; });
   let completed!: () => void;
   const finished = new Promise<void>(resolve => { completed = resolve; });
-  // Only the first request is held. A route's `times` limit is not enough: two requests that
+  // Default: only the first request is held. A route's `times` limit is not enough: two requests that
   // arrive together would both reach the handler, so later ones are passed on explicitly.
+  // `holdAll`: one focus event sends two context requests together (the re-check and the focus
+  // revalidation) and which of them reaches the page first is not fixed, so every request that
+  // arrives between arming and `settle()` is held and all are answered together on `release()`.
+  let holding = true;
   let first = true;
+  const answered: Promise<void>[] = [];
   await page.route('**/leptos-api/get_user_context*', async route => {
-    if (!first) { await route.continue(); return; }
+    const mine = options.holdAll ? holding : first;
+    if (!mine) { await route.continue(); return; }
     first = false;
-    const response = await route.fetch();
-    seen();
-    await held;
-    await fulfil(route, response);
+    const answer = (async () => {
+      const response = await route.fetch();
+      seen();
+      await held;
+      await fulfil(route, response);
+    })();
+    if (options.holdAll) { answered.push(answer); await answer; return; }
+    await answer;
     completed();
   });
-  return { release, started, finished };
+  if (options.holdAll) void held.then(() => Promise.all(answered)).then(() => completed());
+  return { release, started, finished, settle: () => { holding = false; } };
 }
 // Invisible content is neither focusable (Tab and click cannot enter it) nor in the accessibility tree.
 async function expectEditorInvisibleAndUnreachable(page: import('@playwright/test').Page, pressTab: boolean) {
@@ -638,9 +649,14 @@ async function answerHistoryForbiddenAround(
   try {
     await startLoad();
     await historyStarted;
-    check = await holdContextCheck(page, (route, response) => route.fulfill({ response }));
+    // Armed here: from now every context request is held, so which of the requests the focus event
+    // sends is the one the editor counts cannot depend on the order they reach the page.
+    check = await holdContextCheck(page, (route, response) => route.fulfill({ response }), { holdAll: true });
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await check.started;
+    await frames();
+    // Settled: everything the event sends has arrived; later requests (the Brews panel's own) pass.
+    check.settle();
     await expect(page.getByText('Checking access…', { exact: true })).toBeVisible();
     if (order === 'while the check runs') {
       // The held check's own response is only delivered on release, so the first one seen is the follow-up.
