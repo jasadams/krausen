@@ -188,12 +188,14 @@ fn choice_errors(
     )
 }
 
-fn inputs_changed(source: &str, number: &str, colour: &str, efficiency: &str, profile: &str) -> bool {
+/// `baseline_profile` is the profile an untouched page shows: the workspace default once the
+/// profile list has arrived, otherwise none. Showing it is not a change the brewer made.
+fn inputs_changed(source: &str, number: &str, colour: &str, efficiency: &str, profile: &str, baseline_profile: &str) -> bool {
     !source.is_empty()
         || number != "1"
         || !colour.is_empty()
         || !efficiency.is_empty()
-        || !profile.is_empty()
+        || profile != baseline_profile
 }
 
 /// The page owns the task; the shared guard only reads this summary. Retained
@@ -267,6 +269,8 @@ fn BeerXmlForm(identity: OperationIntent) -> impl IntoView {
     let efficiency = RwSignal::new(String::new());
     let recipe_number = RwSignal::new("1".to_string());
     let selected_profile = RwSignal::new(String::new());
+    // What `selected_profile` holds before the brewer touches it (the workspace default, if any).
+    let baseline_profile = RwSignal::new(String::new());
     let profiles = RwSignal::new(Vec::<krausen_types::brewery::EquipmentProfile>::new());
     let profile_cursor = RwSignal::new(None::<String>);
     let profile_generation = RwSignal::new(0_u64);
@@ -339,7 +343,7 @@ fn BeerXmlForm(identity: OperationIntent) -> impl IntoView {
                     colour.set(String::new());
                     efficiency.set(String::new());
                     recipe_number.set("1".into());
-                    selected_profile.set(String::new());
+                    selected_profile.set(baseline_profile.get_untracked());
                     // The shared guard fences on the task generation; discarding
                     // must not look like a newer edit, so `sequence` is untouched.
                     // The task effect clears `resolved_navigation` when `dirty` flips;
@@ -362,6 +366,7 @@ fn BeerXmlForm(identity: OperationIntent) -> impl IntoView {
             &colour.get(),
             &efficiency.get(),
             &selected_profile.get(),
+            &baseline_profile.get(),
         );
         task.update(import_task_state(
             changed,
@@ -435,7 +440,10 @@ fn BeerXmlForm(identity: OperationIntent) -> impl IntoView {
                 } else {
                     // An import with no chosen profile uses the workspace default, so show it chosen.
                     if let Some(default) = &page.default_profile {
-                        if selected_profile.get_untracked().is_empty()
+                        // The default is the page's starting point, so it moves with the baseline.
+                        let untouched = selected_profile.get_untracked() == baseline_profile.get_untracked();
+                        baseline_profile.set(default.profile_id.clone());
+                        if untouched
                             && preview.get_untracked().is_none()
                             && pending.get_untracked().is_none()
                         {
@@ -1356,9 +1364,14 @@ mod tests {
         let done = import_task_state(true, true, false, false, 3, true);
         assert!(!done.blocks());
         assert!(!import_task_state(false, false, false, false, 0, true).blocks());
-        assert!(!inputs_changed("", "1", "", "", ""));
-        assert!(inputs_changed("", "2", "", "", ""));
-        assert!(inputs_changed("", "1", "srm", "", ""));
+        assert!(!inputs_changed("", "1", "", "", "", ""));
+        assert!(inputs_changed("", "2", "", "", "", ""));
+        assert!(inputs_changed("", "1", "srm", "", "", ""));
+        // Showing the workspace default is the untouched page; choosing another profile (or none) is a change.
+        assert!(!inputs_changed("", "1", "", "", "default", "default"));
+        assert!(inputs_changed("", "1", "", "", "other", "default"));
+        assert!(inputs_changed("", "1", "", "", "", "default"));
+        assert!(inputs_changed("", "1", "", "", "other", ""));
     }
 
     #[test]

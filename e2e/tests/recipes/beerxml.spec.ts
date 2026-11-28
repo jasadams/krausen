@@ -332,6 +332,34 @@ test('an untouched import page leaves without a guard', async ({ page }) => {
   await expect(page).toHaveURL(/\/recipes$/);
 });
 
+// KRA-76: the workspace default equipment is shown chosen once the profile list arrives. That is the
+// page's own starting point, not a change the brewer made, so it must not raise the unsaved-changes
+// guard; before the fix the click raced the list and the guard opened whenever a default existed.
+test('an import page showing the workspace default equipment still leaves without a guard', async ({ page }) => {
+  const name = `Import default ${Date.now()}`;
+  const profileId = await createEquipmentProfile(page, name, { 'profile-mash-efficiency': '75' });
+  const setDefault = async (on: boolean) => {
+    await page.goto(`/equipment?profile=${profileId}`);
+    const toggle = page.getByRole('switch', { name: 'Default equipment' });
+    if ((await toggle.getAttribute('aria-checked')) !== String(on)) {
+      await toggle.click();
+      await page.getByRole('button', { name: 'Save profile' }).click();
+      await expect(page.getByRole('status').filter({ hasText: 'Profile saved.' })).toBeVisible();
+    }
+  };
+  try {
+    await setDefault(true);
+    await page.goto('/beerxml');
+    await expect(page.getByLabel('Equipment profile', { exact: true })).toHaveValue(profileId);
+    await page.getByRole('link', { name: 'Cancel' }).click();
+    await expect(page).toHaveURL(/\/recipes$/);
+    await expect(page.getByRole('dialog', { name: 'Unsaved task changes' })).toHaveCount(0);
+  } finally {
+    // The default is workspace state: leave none behind for the rest of the shard.
+    await setDefault(false);
+  }
+});
+
 test('a lost import response is retained before sending and survives reload with the same request', async ({ page }) => {
   const title = `Reload import ${Date.now()}`;
   const bodies = await previewAndLoseImportResponse(page, title);
