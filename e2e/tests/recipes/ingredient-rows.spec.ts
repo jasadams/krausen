@@ -46,12 +46,10 @@ async function addManual(page: Page, opener: string, name: string, extra: (dialo
 /** Every field of the row that is outside its details, with its label and control boxes. */
 async function geometry(row: Locator): Promise<FieldGeometry[]> {
   return row.evaluate((element) => {
+    const origin = (element.closest('.k-compact-ingredient') ?? element.querySelector('.k-compact-ingredient')!).getBoundingClientRect();
     const box = (node: Element): Box => {
       const r = node.getBoundingClientRect();
-      let x = r.x;
-      let y = r.y;
-      for (let up = node.parentElement; up; up = up.parentElement) { x += up.scrollLeft; y += up.scrollTop; }
-      return { x, y, width: r.width, height: r.height };
+      return { x: r.x - origin.x, y: r.y - origin.y, width: r.width, height: r.height };
     };
     return [...element.querySelectorAll('.k-field')]
       .filter((field) => !field.closest('details'))
@@ -76,18 +74,15 @@ function lines(fields: FieldGeometry[]): FieldGeometry[][] {
   return out;
 }
 
-// Content coordinates (every scrolled ancestor added back), so scrolling the row into view
-// when it is clicked is not counted as a move.
+// Coordinates relative to the row's own top left: scrolling the row into view when it is clicked, or
+// content above the row settling (the estimate summary), is not a move of anything inside the row.
 const box = (locator: Locator) => locator.evaluate((node) => {
+  const origin = (node.closest('.k-compact-ingredient') ?? node.querySelector('.k-compact-ingredient')!).getBoundingClientRect();
   const r = node.getBoundingClientRect();
-  let x = r.x;
-  let y = r.y;
-  for (let up = node.parentElement; up; up = up.parentElement) { x += up.scrollLeft; y += up.scrollTop; }
-  return { x, y, width: r.width, height: r.height };
+  return { x: r.x - origin.x, y: r.y - origin.y, width: r.width, height: r.height };
 });
 
-// scrollTop is a whole number while the page may be scrolled by a fraction, so content
-// coordinates agree to within a pixel; a real move is far larger.
+// Positions agree to within a pixel (fractional layout); a real move is far larger.
 const numbers = (value: unknown): number[] => (typeof value === 'number' ? [value] : value && typeof value === 'object' ? Object.values(value).flatMap(numbers) : []);
 function expectSamePlace(actual: unknown, expected: unknown, what: string) {
   const a = numbers(actual);
