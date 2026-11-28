@@ -332,15 +332,15 @@ export async function loginUser(
 
   await page.goto('/login');
   await page.waitForLoadState('networkidle');
+  // The form is drawn once the auth settings have arrived; waiting for what they add to it is the
+  // readiness condition, not a fixed pause.
   await page.waitForSelector('text=or sign in with email', { timeout: 15000 }).catch(() => {});
-  await page.waitForTimeout(500);
 
   // Retry filling until values stick (Leptos hydration can clear inputs)
   for (let attempt = 0; attempt < 5; attempt++) {
     await page.locator('#login-email').click();
     await page.locator('#login-email').fill('');
     await page.locator('#login-email').type(email, { delay: 10 });
-    await page.waitForTimeout(300);
     const val = await page.inputValue('#login-email');
     if (val === email) break;
     await page.waitForTimeout(500);
@@ -349,7 +349,6 @@ export async function loginUser(
   await page.locator('#login-password').click();
   await page.locator('#login-password').fill('');
   await page.locator('#login-password').type(password, { delay: 10 });
-  await page.waitForTimeout(300);
 
   const submitBtn = page.locator('button[type="submit"]');
   await submitBtn.waitFor({ state: 'visible', timeout: 10000 });
@@ -374,7 +373,11 @@ export async function loginUser(
     ]);
   }
 
-  await page.waitForTimeout(2000);
+  // Signed in once the app has left the login page and its `/` redirect has landed (session cookies
+  // are set by then). The landing page is still loading its own data; wait for that to finish so a
+  // later `goto` and its `waitForResponse` cannot pick up a response that belongs to the landing page.
+  await page.waitForURL(url => url.pathname !== '/' && !url.pathname.startsWith('/login'), { timeout: 15000 });
+  await page.waitForLoadState('networkidle');
 }
 
 export const DEFAULT_TEST_USER = { email: 'local@localhost', password: 'TestPassword1234' };

@@ -2944,6 +2944,18 @@ test('shared kit native popovers preserve the existing workspace error announcem
   await expect(popup).toBeHidden();
 });
 
+// The workspace carried by the latest context answer the page has received. An answer that belongs to
+// a document the page has since left cannot be read; it is skipped, not taken for the new page's.
+function latestContextWorkspace(target: import('@playwright/test').Page) {
+  const answers: Promise<string | null>[] = [];
+  target.on('response', response => {
+    if (response.url().includes('/get_user_context') && response.ok()) {
+      answers.push(response.json().then(context => context.workspace_id as string, () => null));
+    }
+  });
+  return async () => (await Promise.all(answers)).filter(Boolean).at(-1) ?? null;
+}
+
 test('a dirty new recipe remains private to its original account and workspace', async ({ page }) => {
   const ownerId = getDefaultUserId();
   const originalWorkspace = getDefaultWorkspaceId();
@@ -2977,11 +2989,9 @@ test('a dirty new recipe remains private to its original account and workspace',
   db.exec(`UPDATE users SET last_workspace_id = '${otherWorkspace}' WHERE user_id = '${ownerId}'`);
   walCheckpoint();
   await loginUser(other, DEFAULT_TEST_USER.email, DEFAULT_TEST_USER.password);
-  const [otherContext] = await Promise.all([
-    other.waitForResponse(response => response.url().includes('/get_user_context') && response.ok()),
-    other.goto('/recipe-editor/new'),
-  ]);
-  expect((await otherContext.json()).workspace_id).toBe(otherWorkspace);
+  const otherWorkspaceNow = latestContextWorkspace(other);
+  await other.goto('/recipe-editor/new');
+  await expect.poll(otherWorkspaceNow).toBe(otherWorkspace);
   watchForDraft = true;
   await page.bringToFront();
   await expect(page.getByText('Recipe held in its original workspace')).toBeVisible();
@@ -2993,11 +3003,8 @@ test('a dirty new recipe remains private to its original account and workspace',
   db.exec(`UPDATE users SET last_workspace_id = '${originalWorkspace}' WHERE user_id = '${ownerId}'`);
   walCheckpoint();
   await loginUser(other, DEFAULT_TEST_USER.email, DEFAULT_TEST_USER.password);
-  const [originalContext] = await Promise.all([
-    other.waitForResponse(response => response.url().includes('/get_user_context') && response.ok()),
-    other.goto('/recipe-editor/new'),
-  ]);
-  expect((await originalContext.json()).workspace_id).toBe(originalWorkspace);
+  await other.goto('/recipe-editor/new');
+  await expect.poll(otherWorkspaceNow).toBe(originalWorkspace);
   await page.bringToFront();
   await expect(title).toBeVisible();
   await expect(title).toHaveValue('Private unsaved switch draft');
