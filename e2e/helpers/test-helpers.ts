@@ -326,7 +326,10 @@ export async function loginUser(
   password: string,
   totpCode?: string
 ): Promise<void> {
-  // Clear any stale cookies that might redirect us away from /login
+  // Leave the current page first: a live app page whose session is cleared sends itself to
+  // `/login?redirect=...`, which interrupts the `goto` below. Then clear any stale cookies that
+  // might redirect us away from /login.
+  await page.goto('about:blank');
   await page.context().clearCookies();
   await isolateClientIp(page);
 

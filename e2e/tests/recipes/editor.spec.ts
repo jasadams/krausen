@@ -450,18 +450,17 @@ async function holdContextCheck(page: import('@playwright/test').Page, fulfil: (
   const finished = new Promise<void>(resolve => { completed = resolve; });
   // Default: only the first request is held. A route's `times` limit is not enough: two requests that
   // arrive together would both reach the handler, so later ones are passed on explicitly.
-  // `holdAll`: one focus event sends two context requests together (the re-check and the focus
-  // revalidation) and which of them reaches the page first is not fixed, so every request that
-  // arrives between arming and `settle()` is held and all are answered together on `release()`.
+  // `holdAll`: the first request to arrive after arming is not necessarily the re-check's (the Brews
+  // panel sends its own while it starts, and one focus event sends two requests whose arrival order
+  // is not fixed), so every request that arrives between arming and `settle()` is held and all are
+  // answered together on `release()`.
   let holding = true;
   let first = true;
   const answered: Promise<void>[] = [];
-  let arrivals = 0;
   await page.route('**/leptos-api/get_user_context*', async route => {
     const mine = options.holdAll ? holding : first;
     if (!mine) { await route.continue(); return; }
     first = false;
-    arrivals += 1;
     const answer = (async () => {
       const response = await route.fetch();
       seen();
@@ -473,7 +472,7 @@ async function holdContextCheck(page: import('@playwright/test').Page, fulfil: (
     completed();
   });
   if (options.holdAll) void held.then(() => Promise.allSettled(answered)).then(() => completed());
-  return { release, started, finished, settle: () => { holding = false; }, arrivals: () => arrivals };
+  return { release, started, finished, settle: () => { holding = false; } };
 }
 // Invisible content is neither focusable (Tab and click cannot enter it) nor in the accessibility tree.
 async function expectEditorInvisibleAndUnreachable(page: import('@playwright/test').Page, pressTab: boolean) {
@@ -651,18 +650,20 @@ async function answerHistoryForbiddenAround(
   try {
     await startLoad();
     await historyStarted;
-    // Armed here: from now every context request is held, so which of the requests the focus event
-    // sends is the one the editor counts cannot depend on the order they reach the page.
+    // Armed here: from now every context request is held, so which of them the editor counts as the
+    // re-check cannot depend on the order they reach the page.
     check = await holdContextCheck(page, (route, response) => route.fulfill({ response }), { holdAll: true });
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-    // One focus event sends exactly two context requests: the re-check and the focus revalidation.
-    await expect.poll(() => check!.arrivals()).toBe(2);
-    // Settled: both have arrived and are held; later requests (the Brews panel's own) pass.
-    check.settle();
+    await check.started;
+    // Let everything the event started reach the page before the test moves on.
+    await frames();
     await expect(page.getByText('Checking access…', { exact: true })).toBeVisible();
     if (order === 'while the check runs') {
       // The held check's own response is only delivered on release, so the first one seen is the follow-up.
       const followUp = followUpContextCheck ? page.waitForResponse(response => response.url().includes('/get_user_context')) : undefined;
+      // Settled: the Brews panel's own follow-up request only follows the history answer, so from
+      // here requests pass and the follow-up is the first one the page sees answered.
+      check.settle();
       releaseHistory();
       await historyFinished;
       await followUp;
@@ -673,6 +674,7 @@ async function answerHistoryForbiddenAround(
       check.release();
       await check.finished;
     } else {
+      check.settle();
       check.release();
       await check.finished;
       await expect(name).toBeVisible();
