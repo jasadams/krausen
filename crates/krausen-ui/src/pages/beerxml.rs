@@ -188,12 +188,23 @@ fn choice_errors(
     )
 }
 
-fn inputs_changed(source: &str, number: &str, colour: &str, efficiency: &str, profile: &str) -> bool {
+/// `baseline_profile` is the profile an untouched page shows: the workspace default once the
+/// profile list has arrived, otherwise none. Showing it is not a change the brewer made.
+fn inputs_changed(source: &str, number: &str, colour: &str, efficiency: &str, profile: &str, baseline_profile: &str) -> bool {
     !source.is_empty()
         || number != "1"
         || !colour.is_empty()
         || !efficiency.is_empty()
-        || !profile.is_empty()
+        || profile != baseline_profile
+}
+
+/// The selected profile and the baseline after a first-page profile list arrives. The baseline
+/// becomes the workspace default (none when there is none). An untouched selection (still the old
+/// baseline) follows it, unless a preview or a sent request already owns the choice.
+fn profile_after_list(selected: &str, baseline: &str, default: Option<&str>, may_follow: bool) -> (String, String) {
+    let new_baseline = default.unwrap_or_default().to_owned();
+    let selected = if selected == baseline && may_follow { new_baseline.clone() } else { selected.to_owned() };
+    (selected, new_baseline)
 }
 
 /// The page owns the task; the shared guard only reads this summary. Retained
@@ -267,6 +278,8 @@ fn BeerXmlForm(identity: OperationIntent) -> impl IntoView {
     let efficiency = RwSignal::new(String::new());
     let recipe_number = RwSignal::new("1".to_string());
     let selected_profile = RwSignal::new(String::new());
+    // What `selected_profile` holds before the brewer touches it (the workspace default, if any).
+    let baseline_profile = RwSignal::new(String::new());
     let profiles = RwSignal::new(Vec::<krausen_types::brewery::EquipmentProfile>::new());
     let profile_cursor = RwSignal::new(None::<String>);
     let profile_generation = RwSignal::new(0_u64);
@@ -339,7 +352,7 @@ fn BeerXmlForm(identity: OperationIntent) -> impl IntoView {
                     colour.set(String::new());
                     efficiency.set(String::new());
                     recipe_number.set("1".into());
-                    selected_profile.set(String::new());
+                    selected_profile.set(baseline_profile.get_untracked());
                     // The shared guard fences on the task generation; discarding
                     // must not look like a newer edit, so `sequence` is untouched.
                     // The task effect clears `resolved_navigation` when `dirty` flips;
@@ -362,6 +375,7 @@ fn BeerXmlForm(identity: OperationIntent) -> impl IntoView {
             &colour.get(),
             &efficiency.get(),
             &selected_profile.get(),
+            &baseline_profile.get(),
         );
         task.update(import_task_state(
             changed,
@@ -434,14 +448,16 @@ fn BeerXmlForm(identity: OperationIntent) -> impl IntoView {
                     profiles.update(|items| items.extend(page.items));
                 } else {
                     // An import with no chosen profile uses the workspace default, so show it chosen.
-                    if let Some(default) = &page.default_profile {
-                        if selected_profile.get_untracked().is_empty()
-                            && preview.get_untracked().is_none()
-                            && pending.get_untracked().is_none()
-                        {
-                            selected_profile.set(default.profile_id.clone());
-                        }
-                    }
+                    // The default is the page's starting point, so it moves with the baseline; a
+                    // profile the brewer chose stays chosen and keeps the page changed.
+                    let (selected, baseline) = profile_after_list(
+                        &selected_profile.get_untracked(),
+                        &baseline_profile.get_untracked(),
+                        page.default_profile.as_ref().map(|profile| profile.profile_id.as_str()),
+                        preview.get_untracked().is_none() && pending.get_untracked().is_none(),
+                    );
+                    baseline_profile.set(baseline);
+                    selected_profile.set(selected);
                     profiles.set(page.items);
                 }
                 profile_cursor.set(page.next_cursor);
@@ -1356,9 +1372,34 @@ mod tests {
         let done = import_task_state(true, true, false, false, 3, true);
         assert!(!done.blocks());
         assert!(!import_task_state(false, false, false, false, 0, true).blocks());
-        assert!(!inputs_changed("", "1", "", "", ""));
-        assert!(inputs_changed("", "2", "", "", ""));
-        assert!(inputs_changed("", "1", "srm", "", ""));
+        assert!(!inputs_changed("", "1", "", "", "", ""));
+        assert!(inputs_changed("", "2", "", "", "", ""));
+        assert!(inputs_changed("", "1", "srm", "", "", ""));
+        // Showing the workspace default is the untouched page; choosing another profile (or none) is a change.
+        assert!(!inputs_changed("", "1", "", "", "default", "default"));
+        assert!(inputs_changed("", "1", "", "", "other", "default"));
+        assert!(inputs_changed("", "1", "", "", "", "default"));
+        assert!(inputs_changed("", "1", "", "", "other", ""));
+    }
+
+    #[test]
+    fn the_profile_list_moves_an_untouched_selection_with_the_default() {
+        // First list with a default: the untouched page shows it, and showing it is not a change.
+        assert_eq!(profile_after_list("", "", Some("a"), true), ("a".into(), "a".into()));
+        // A later list finds the default changed or gone: an untouched page follows it.
+        assert_eq!(profile_after_list("a", "a", Some("b"), true), ("b".into(), "b".into()));
+        assert_eq!(profile_after_list("a", "a", None, true), (String::new(), String::new()));
+        // A profile the brewer chose (or chose to clear) stays; only the baseline moves.
+        assert_eq!(profile_after_list("x", "a", Some("b"), true), ("x".into(), "b".into()));
+        assert_eq!(profile_after_list("", "a", Some("b"), true), (String::new(), "b".into()));
+        assert_eq!(profile_after_list("x", "a", None, true), ("x".into(), String::new()));
+        // A preview or a sent request owns the choice: the selection is not moved.
+        assert_eq!(profile_after_list("", "", Some("a"), false), (String::new(), "a".into()));
+        // Untouched against the new baseline is not a change; the chosen profile is.
+        let (selected, baseline) = profile_after_list("", "", Some("a"), true);
+        assert!(!inputs_changed("", "1", "", "", &selected, &baseline));
+        let (selected, baseline) = profile_after_list("x", "a", Some("b"), true);
+        assert!(inputs_changed("", "1", "", "", &selected, &baseline));
     }
 
     #[test]

@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { DEFAULT_TEST_USER, createEquipmentProfile, createSecondUser, db, getDefaultWorkspaceId, loginUser, setAccountTheme, sqlText, walCheckpoint } from '../../helpers/test-helpers';
+import { DEFAULT_TEST_USER, createEquipmentProfile, createSecondUser, db, getDefaultWorkspaceId, loginUser, setAccountTheme, setDefaultEquipment, sqlText, walCheckpoint } from '../../helpers/test-helpers';
 
 test.beforeEach(async ({ page }) => {
   // The saved appearance is shared account state: start every test from Light.
@@ -330,6 +330,25 @@ test('an untouched import page leaves without a guard', async ({ page }) => {
   await page.goto('/beerxml');
   await page.getByRole('link', { name: 'Cancel' }).click();
   await expect(page).toHaveURL(/\/recipes$/);
+});
+
+// KRA-76: the workspace default equipment is shown chosen once the profile list arrives. That is the
+// page's own starting point, not a change the brewer made, so it must not raise the unsaved-changes
+// guard; before the fix the click raced the list and the guard opened whenever a default existed.
+test('an import page showing the workspace default equipment still leaves without a guard', async ({ page }) => {
+  const name = `Import default ${Date.now()}`;
+  const profileId = await createEquipmentProfile(page, name, { 'profile-mash-efficiency': '75' });
+  try {
+    await setDefaultEquipment(page, profileId, true);
+    await page.goto('/beerxml');
+    await expect(page.getByLabel('Equipment profile', { exact: true })).toHaveValue(profileId);
+    await page.getByRole('link', { name: 'Cancel' }).click();
+    await expect(page).toHaveURL(/\/recipes$/);
+    await expect(page.getByRole('dialog', { name: 'Unsaved task changes' })).toHaveCount(0);
+  } finally {
+    // The default is workspace state: leave none behind for the rest of the shard.
+    await setDefaultEquipment(page, profileId, false);
+  }
 });
 
 test('a lost import response is retained before sending and survives reload with the same request', async ({ page }) => {

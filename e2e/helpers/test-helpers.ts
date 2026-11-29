@@ -326,21 +326,24 @@ export async function loginUser(
   password: string,
   totpCode?: string
 ): Promise<void> {
-  // Clear any stale cookies that might redirect us away from /login
+  // Leave the current page first: a live app page whose session is cleared sends itself to
+  // `/login?redirect=...`, which interrupts the `goto` below. Then clear any stale cookies that
+  // might redirect us away from /login.
+  await page.goto('about:blank');
   await page.context().clearCookies();
   await isolateClientIp(page);
 
   await page.goto('/login');
   await page.waitForLoadState('networkidle');
+  // The form is drawn once the auth settings have arrived; waiting for what they add to it is the
+  // readiness condition, not a fixed pause.
   await page.waitForSelector('text=or sign in with email', { timeout: 15000 }).catch(() => {});
-  await page.waitForTimeout(500);
 
   // Retry filling until values stick (Leptos hydration can clear inputs)
   for (let attempt = 0; attempt < 5; attempt++) {
     await page.locator('#login-email').click();
     await page.locator('#login-email').fill('');
     await page.locator('#login-email').type(email, { delay: 10 });
-    await page.waitForTimeout(300);
     const val = await page.inputValue('#login-email');
     if (val === email) break;
     await page.waitForTimeout(500);
@@ -349,7 +352,6 @@ export async function loginUser(
   await page.locator('#login-password').click();
   await page.locator('#login-password').fill('');
   await page.locator('#login-password').type(password, { delay: 10 });
-  await page.waitForTimeout(300);
 
   const submitBtn = page.locator('button[type="submit"]');
   await submitBtn.waitFor({ state: 'visible', timeout: 10000 });
@@ -374,7 +376,10 @@ export async function loginUser(
     ]);
   }
 
-  await page.waitForTimeout(2000);
+  // Signed in once the app has left the login page and its `/` redirect has landed (session cookies
+  // are set by then). The landing page may still be loading its own data: a test that goes on to
+  // wait for a response must not take one that belongs to the page it is leaving.
+  await page.waitForURL(url => url.pathname !== '/' && !url.pathname.startsWith('/login'), { timeout: 15000 });
 }
 
 export const DEFAULT_TEST_USER = { email: 'local@localhost', password: 'TestPassword1234' };
@@ -753,6 +758,20 @@ export async function createEquipmentProfile(
   await page.getByRole('button', { name: 'Save profile' }).click();
   await page.getByRole('status').filter({ hasText: 'Profile saved.' }).waitFor();
   return await page.locator('#equipment-profile-edit').inputValue();
+}
+
+/**
+ * Make the equipment profile the workspace default, or clear that, through the Equipment manager.
+ * The default is workspace state: a test that sets it clears it again before it ends.
+ */
+export async function setDefaultEquipment(page: Page, profileId: string, on: boolean): Promise<void> {
+  await page.goto(`/equipment?profile=${profileId}`);
+  const toggle = page.getByRole('switch', { name: 'Default equipment' });
+  if ((await toggle.getAttribute('aria-checked')) !== String(on)) {
+    await toggle.click();
+    await page.getByRole('button', { name: 'Save profile' }).click();
+    await page.getByRole('status').filter({ hasText: 'Profile saved.' }).waitFor();
+  }
 }
 
 /**

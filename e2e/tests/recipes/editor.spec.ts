@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { DEFAULT_TEST_USER, createEquipmentProfile, createSecondUser, db, getDefaultUserId, getDefaultWorkspaceId, loginUser, openAccount, openSettings, seedWorkspace, setAccountTheme, setAppearance, walCheckpoint } from '../../helpers/test-helpers';
+import { DEFAULT_TEST_USER, createEquipmentProfile, createSecondUser, db, getDefaultUserId, getDefaultWorkspaceId, loginUser, openAccount, openSettings, seedWorkspace, setAccountTheme, setAppearance, setDefaultEquipment, walCheckpoint } from '../../helpers/test-helpers';
 
 test.beforeEach(async ({ page }) => {
   // The saved appearance is shared account state: start every test from Light.
@@ -441,26 +441,38 @@ test('a later access re-check never restores the focus recorded by an earlier on
 // KRA-61 (UX-007, ACC-002): returning to the window starts an access re-check. While it runs the
 // editor content stays laid out (invisible, unfocusable, out of the accessibility tree) so the scroll
 // position and the focused control survive a check that passes; a denial hides it at once.
-async function holdContextCheck(page: import('@playwright/test').Page, fulfil: (route: import('@playwright/test').Route, response: import('@playwright/test').APIResponse) => Promise<void>) {
+async function holdContextCheck(page: import('@playwright/test').Page, fulfil: (route: import('@playwright/test').Route, response: import('@playwright/test').APIResponse) => Promise<void>, options: { holdAll?: boolean } = {}) {
   let release!: () => void;
   const held = new Promise<void>(resolve => { release = resolve; });
   let seen!: () => void;
   const started = new Promise<void>(resolve => { seen = resolve; });
   let completed!: () => void;
   const finished = new Promise<void>(resolve => { completed = resolve; });
-  // Only the first request is held. A route's `times` limit is not enough: two requests that
+  // Default: only the first request is held. A route's `times` limit is not enough: two requests that
   // arrive together would both reach the handler, so later ones are passed on explicitly.
+  // `holdAll`: the first request to arrive after arming is not necessarily the re-check's (the Brews
+  // panel sends its own while it starts, and one focus event sends two requests whose arrival order
+  // is not fixed), so every request that arrives between arming and `settle()` is held and all are
+  // answered together on `release()`.
+  let holding = true;
   let first = true;
+  const answered: Promise<void>[] = [];
   await page.route('**/leptos-api/get_user_context*', async route => {
-    if (!first) { await route.continue(); return; }
+    const mine = options.holdAll ? holding : first;
+    if (!mine) { await route.continue(); return; }
     first = false;
-    const response = await route.fetch();
-    seen();
-    await held;
-    await fulfil(route, response);
+    const answer = (async () => {
+      const response = await route.fetch();
+      seen();
+      await held;
+      await fulfil(route, response);
+    })();
+    if (options.holdAll) { answered.push(answer); await answer; return; }
+    await answer;
     completed();
   });
-  return { release, started, finished };
+  if (options.holdAll) void held.then(() => Promise.allSettled(answered)).then(() => completed());
+  return { release, started, finished, settle: () => { holding = false; } };
 }
 // Invisible content is neither focusable (Tab and click cannot enter it) nor in the accessibility tree.
 async function expectEditorInvisibleAndUnreachable(page: import('@playwright/test').Page, pressTab: boolean) {
@@ -638,13 +650,20 @@ async function answerHistoryForbiddenAround(
   try {
     await startLoad();
     await historyStarted;
-    check = await holdContextCheck(page, (route, response) => route.fulfill({ response }));
+    // Armed here: from now every context request is held, so which of them the editor counts as the
+    // re-check cannot depend on the order they reach the page.
+    check = await holdContextCheck(page, (route, response) => route.fulfill({ response }), { holdAll: true });
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await check.started;
+    // Let everything the event started reach the page before the test moves on.
+    await frames();
     await expect(page.getByText('Checking access…', { exact: true })).toBeVisible();
     if (order === 'while the check runs') {
       // The held check's own response is only delivered on release, so the first one seen is the follow-up.
       const followUp = followUpContextCheck ? page.waitForResponse(response => response.url().includes('/get_user_context')) : undefined;
+      // Settled: the Brews panel's own follow-up request only follows the history answer, so from
+      // here requests pass and the follow-up is the first one the page sees answered.
+      check.settle();
       releaseHistory();
       await historyFinished;
       await followUp;
@@ -655,6 +674,7 @@ async function answerHistoryForbiddenAround(
       check.release();
       await check.finished;
     } else {
+      check.settle();
       check.release();
       await check.finished;
       await expect(name).toBeVisible();
@@ -2928,6 +2948,18 @@ test('shared kit native popovers preserve the existing workspace error announcem
   await expect(popup).toBeHidden();
 });
 
+// The workspace carried by the latest context answer the page has received. An answer that belongs to
+// a document the page has since left cannot be read; it is skipped, not taken for the new page's.
+function latestContextWorkspace(target: import('@playwright/test').Page) {
+  const answers: Promise<string | null>[] = [];
+  target.on('response', response => {
+    if (response.url().includes('/get_user_context') && response.ok()) {
+      answers.push(response.json().then(context => context.workspace_id as string, () => null));
+    }
+  });
+  return async () => (await Promise.all(answers)).filter(Boolean).at(-1) ?? null;
+}
+
 test('a dirty new recipe remains private to its original account and workspace', async ({ page }) => {
   const ownerId = getDefaultUserId();
   const originalWorkspace = getDefaultWorkspaceId();
@@ -2961,11 +2993,9 @@ test('a dirty new recipe remains private to its original account and workspace',
   db.exec(`UPDATE users SET last_workspace_id = '${otherWorkspace}' WHERE user_id = '${ownerId}'`);
   walCheckpoint();
   await loginUser(other, DEFAULT_TEST_USER.email, DEFAULT_TEST_USER.password);
-  const [otherContext] = await Promise.all([
-    other.waitForResponse(response => response.url().includes('/get_user_context') && response.ok()),
-    other.goto('/recipe-editor/new'),
-  ]);
-  expect((await otherContext.json()).workspace_id).toBe(otherWorkspace);
+  const otherWorkspaceNow = latestContextWorkspace(other);
+  await other.goto('/recipe-editor/new');
+  await expect.poll(otherWorkspaceNow).toBe(otherWorkspace);
   watchForDraft = true;
   await page.bringToFront();
   await expect(page.getByText('Recipe held in its original workspace')).toBeVisible();
@@ -2977,11 +3007,8 @@ test('a dirty new recipe remains private to its original account and workspace',
   db.exec(`UPDATE users SET last_workspace_id = '${originalWorkspace}' WHERE user_id = '${ownerId}'`);
   walCheckpoint();
   await loginUser(other, DEFAULT_TEST_USER.email, DEFAULT_TEST_USER.password);
-  const [originalContext] = await Promise.all([
-    other.waitForResponse(response => response.url().includes('/get_user_context') && response.ok()),
-    other.goto('/recipe-editor/new'),
-  ]);
-  expect((await originalContext.json()).workspace_id).toBe(originalWorkspace);
+  await other.goto('/recipe-editor/new');
+  await expect.poll(otherWorkspaceNow).toBe(originalWorkspace);
   await page.bringToFront();
   await expect(title).toBeVisible();
   await expect(title).toHaveValue('Private unsaved switch draft');
@@ -3138,37 +3165,20 @@ test('equipment profiles can be saved with every field of the spec, made the def
     await expect(page.getByTestId('vessel-warnings')).toContainText('Sparge vessel overfilled');
   } finally {
     // The default is workspace state: leave none behind for the rest of the shard.
-    if (profileId) {
-      await page.goto(`/equipment?profile=${profileId}`);
-      const toggle = page.getByRole('switch', { name: 'Default equipment' });
-      if ((await toggle.getAttribute('aria-checked')) === 'true') {
-        await toggle.click();
-        await page.getByRole('button', { name: 'Save profile' }).click();
-        await expect(page.getByRole('status').filter({ hasText: 'Profile saved.' })).toBeVisible();
-      }
-    }
+    if (profileId) await setDefaultEquipment(page, profileId, false);
   }
 });
 
 test('equipment profiles can be saved as the default: an unspecified new recipe adopts it, a recipe-only choice stays', async ({ page, context }) => {
   const name = `Default adoption ${Date.now()}`;
   let profileId = '';
-  const setDefault = async (target: import('@playwright/test').Page, on: boolean) => {
-    await target.goto(`/equipment?profile=${profileId}`);
-    const toggle = target.getByRole('switch', { name: 'Default equipment' });
-    if ((await toggle.getAttribute('aria-checked')) !== String(on)) {
-      await toggle.click();
-      await target.getByRole('button', { name: 'Save profile' }).click();
-      await expect(target.getByRole('status').filter({ hasText: 'Profile saved.' })).toBeVisible();
-    }
-  };
   try {
     profileId = await createEquipmentProfile(page, name, PROFILE_VALUES, 'natural');
     // The editor opens while no default exists, so it cannot know about one chosen later.
     await page.goto('/recipe-editor/new');
     await page.getByLabel('Recipe name', { exact: true }).fill(`Adopts ${Date.now()}`);
     const other = await context.newPage();
-    await setDefault(other, true);
+    await setDefaultEquipment(other, profileId, true);
     await other.close();
     await page.getByRole('button', { name: /^Save (recipe|changes)$/ }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Saved revision 1' })).toBeVisible();
@@ -3183,11 +3193,11 @@ test('equipment profiles can be saved as the default: an unspecified new recipe 
     await expect(page.getByLabel('Equipment profile', { exact: true })).toHaveValue(profileId);
     // Saving to leave still leaves when the server applied the default: take the default away,
     // open a new recipe with none, restore it from another tab, then Save and leave.
-    await setDefault(page, false);
+    await setDefaultEquipment(page, profileId, false);
     await page.goto('/recipe-editor/new');
     await page.getByLabel('Recipe name', { exact: true }).fill(`Leaves ${Date.now()}`);
     const second = await context.newPage();
-    await setDefault(second, true);
+    await setDefaultEquipment(second, profileId, true);
     await second.close();
     await openSettings(page);
     await page.getByRole('dialog', { name: 'Unsaved recipe changes' }).getByRole('button', { name: 'Save and leave', exact: true }).click();
@@ -3204,7 +3214,7 @@ test('equipment profiles can be saved as the default: an unspecified new recipe 
     await expect(page.getByLabel('Equipment profile', { exact: true })).toHaveValue('recipe-only');
   } finally {
     // The default is workspace state: leave none behind for the rest of the shard.
-    if (profileId) await setDefault(page, false);
+    if (profileId) await setDefaultEquipment(page, profileId, false);
   }
 });
 
