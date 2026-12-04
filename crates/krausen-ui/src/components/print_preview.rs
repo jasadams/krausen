@@ -8,7 +8,7 @@
 //! selection are exactly as they were. The paper itself stays light in dark
 //! mode (kit.css). Both the recipe preview and the frozen brew preview use this
 //! one component; their sheet content and semantics stay with their owners.
-use super::{Button, ButtonVariant};
+use super::{BreweryActionGroup, Button, ButtonVariant};
 use leptos::prelude::*;
 
 const HEADING_ID: &str = "print-preview-heading";
@@ -203,10 +203,10 @@ pub fn PrintPreviewTask(
                     <h2 id=HEADING_ID tabindex="-1" class="kit-showcase__eyebrow">{heading}</h2>
                     <p id=HINT_ID class=hint_class>{hint}</p>
                 </div>
-                <div class="recipe-editor__actions">
+                <BreweryActionGroup>
                     <Button on:click=print>"Print / Save as PDF"</Button>
                     <Button class="print-preview__back" variant=ButtonVariant::Secondary on:click=move |_| on_close.run(())>{back_label}</Button>
-                </div>
+                </BreweryActionGroup>
                 <p role="status">{move || status.get()}</p>
             </div>
             {children()}

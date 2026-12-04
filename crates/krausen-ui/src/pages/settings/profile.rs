@@ -7,7 +7,7 @@
 use leptos::prelude::*;
 
 use crate::components::{
-    ActionStatus, Card, CardContent, CardDescription, CardHeader, CardTitle, Label,
+    ActionStatus, BreweryActionGroup, Button, ButtonSize, ButtonVariant, Card, CardContent, CardDescription, CardHeader, CardTitle, Label,
     SettingsPageSkeleton, INPUT_CLASS,
 };
 use crate::server_fns::profile::*;
@@ -609,9 +609,8 @@ fn InvitationsCard(invitations: Vec<crate::types::InvitationData>) -> impl IntoV
                                             "Role: " {inv.role.clone()}
                                         </p>
                                     </div>
-                                    <div class="flex gap-2">
-                                        <button
-                                            class="px-3 py-1.5 rounded-md text-xs font-medium bg-primary text-primary-foreground hover:bg-primary/90 transition-colors"
+                                    <BreweryActionGroup>
+                                        <Button size=ButtonSize::Sm
                                             on:click={
                                                 let set_list = set_inv_list;
                                                 let id = inv_id_accept.clone();
@@ -623,9 +622,8 @@ fn InvitationsCard(invitations: Vec<crate::types::InvitationData>) -> impl IntoV
                                             }
                                         >
                                             "Accept"
-                                        </button>
-                                        <button
-                                            class="px-3 py-1.5 rounded-md text-xs font-medium border border-border text-muted-foreground hover:text-foreground transition-colors"
+                                        </Button>
+                                        <Button size=ButtonSize::Sm variant=ButtonVariant::Secondary
                                             on:click={
                                                 let set_list = set_inv_list;
                                                 let id = inv_id_decline.clone();
@@ -637,8 +635,8 @@ fn InvitationsCard(invitations: Vec<crate::types::InvitationData>) -> impl IntoV
                                             }
                                         >
                                             "Decline"
-                                        </button>
-                                    </div>
+                                        </Button>
+                                    </BreweryActionGroup>
                                 </div>
                             }
                         }

@@ -5,7 +5,7 @@
 
 use leptos::prelude::*;
 
-use crate::components::{Alert, AlertDescription, AlertVariant, Button, ButtonVariant};
+use crate::components::{Alert, AlertDescription, AlertVariant, BreweryActionGroup, Button, ButtonVariant};
 use crate::pages::auth::auth_layout::AuthLayout;
 
 #[component]
@@ -52,7 +52,7 @@ pub fn OAuthConsentPage(
                         </div>
                     </dl>
                 </div>
-                <div class="flex gap-3">
+                <BreweryActionGroup>
                     <form method="post" action="/api/v1/oauth/authorize" class="flex-1">
                         <input type="hidden" name="transaction" value=transaction.clone()/>
                         <input type="hidden" name="csrf" value=csrf.clone()/>
@@ -67,7 +67,7 @@ pub fn OAuthConsentPage(
                             "Deny"
                         </Button>
                     </form>
-                </div>
+                </BreweryActionGroup>
             </div>
         </AuthLayout>
     }

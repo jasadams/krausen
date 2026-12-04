@@ -15,7 +15,7 @@ use leptos::prelude::*;
 use leptos_router::hooks::use_params_map;
 
 use crate::components::{
-    Alert, AlertDescription, AlertTitle, AlertVariant, Button, ButtonVariant,
+    Alert, AlertDescription, AlertTitle, AlertVariant, BreweryActionGroup, Button, ButtonVariant,
 };
 use crate::server_fns::ownership::{
     accept_ownership_transfer, decline_ownership_transfer, get_ownership_transfer,
@@ -366,9 +366,9 @@ fn ready_view(
             </div>
 
             // Action buttons
-            <div class="flex gap-3 justify-end">
-                <button
-                    class="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-input bg-background text-foreground shadow-sm hover:bg-secondary hover:text-accent-foreground h-9 px-6"
+            <BreweryActionGroup end=true>
+                <Button
+                    variant=ButtonVariant::Outline
                     disabled=is_processing
                     on:click=on_decline
                 >
@@ -382,9 +382,8 @@ fn ready_view(
                     } else {
                         view! { <span>"Decline"</span> }.into_any()
                     }}
-                </button>
-                <button
-                    class="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 bg-primary text-primary-foreground shadow hover:bg-primary/90 h-9 px-6"
+                </Button>
+                <Button
                     disabled=is_processing
                     on:click=on_accept
                 >
@@ -398,8 +397,8 @@ fn ready_view(
                     } else {
                         view! { <span>"Accept Ownership"</span> }.into_any()
                     }}
-                </button>
-            </div>
+                </Button>
+            </BreweryActionGroup>
         </div>
     }
 }

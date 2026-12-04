@@ -22,7 +22,7 @@ test('approved shell uses real navigation, shared theme and a compact account po
     const topbar = box('.recipe-library__topbar');
     const intro = box('.recipe-library__intro h1');
     const toolbar = box('.recipe-library__toolbar');
-    const actions = document.querySelector('.recipe-library__topbar .recipe-library__actions')!;
+    const actions = document.querySelector('.recipe-library__topbar .k-action-group')!;
     const buttons = [...actions.querySelectorAll('a')].map(el => el.getBoundingClientRect());
     return { sidebar: sidebar.width, topbar: topbar.height, contentX: topbar.x, sidebarRight: sidebar.right,
       titleGutter: intro.x - topbar.x, toolbarX: toolbar.x, introX: intro.x,

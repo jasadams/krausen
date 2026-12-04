@@ -809,6 +809,36 @@ test('a disposed editor ignores a delayed focus read without reactive panic', as
   } finally { release(); }
 });
 
+test('retained-draft choice lays its buttons out in the shared action group with a visible gap', async ({ page }) => {
+  await page.goto('/recipe-editor/new');
+  await expect(page.getByRole('status').filter({ hasText: 'Incomplete' })).toBeVisible();
+  await page.getByLabel('Recipe name', { exact: true }).fill('Layout draft');
+  await expect.poll(() => page.evaluate(() => Object.keys(localStorage).some(key => key.startsWith('krausen-draft-v1:')))).toBe(true);
+  page.once('dialog', dialog => dialog.accept());
+  await page.reload();
+  const restore = page.getByRole('button', { name: 'Restore draft', exact: true });
+  const discard = page.getByRole('button', { name: 'Discard retained draft', exact: true });
+  const separate = page.getByRole('button', { name: 'Start a separate draft', exact: true });
+  await expect(restore).toBeVisible();
+  const layout = await page.evaluate(() => {
+    const rect = (name: string) => [...document.querySelectorAll('button')].find(b => b.textContent === name)!;
+    const [r, d, s] = ['Restore draft', 'Discard retained draft', 'Start a separate draft'].map(rect);
+    const box = (el: Element) => el.getBoundingClientRect();
+    return {
+      gap: box(d).left - box(r).right,
+      sameRow: Math.abs(box(d).top - box(r).top) < 1,
+      grouped: [r, d, s].every(b => b.parentElement!.classList.contains('k-action-group')),
+      separateGap: box(s).top - box(r).bottom,
+    };
+  });
+  expect(layout.grouped).toBe(true);
+  expect(layout.sameRow).toBe(true);
+  expect(layout.gap).toBeGreaterThanOrEqual(8);
+  expect(layout.separateGap).toBeGreaterThanOrEqual(8);
+  await expect(discard).toBeVisible();
+  await expect(separate).toBeVisible();
+});
+
 test('recovered older-base conflict does not invent an original document from the newer head', async ({ page }) => {
   await page.goto('/recipe-editor/new');
   await expect(page.getByRole('status').filter({ hasText: 'Incomplete' })).toBeVisible();

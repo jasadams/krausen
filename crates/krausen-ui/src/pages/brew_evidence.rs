@@ -2,7 +2,7 @@
 //! Minimal brew evidence surface over the shared KRA-21 operations.
 use crate::{
     components::{
-        BreweryDisclosure, BreweryDraftArea, BreweryDraftField, BreweryMetric, BreweryNotice,
+        BreweryActionGroup, BreweryDisclosure, BreweryDraftArea, BreweryDraftField, BreweryMetric, BreweryNotice,
         BreweryPanel, Button, ButtonVariant,
         brew_evidence_rows::BrewProvenanceFact,
         layout::{EditorGuard, GuardScope, GuardTaskCallbacks, GuardTaskKind, GuardTaskState},
@@ -1719,10 +1719,10 @@ fn BrewEvidencePanel(intent: OperationIntent, brew_id: String) -> impl IntoView 
                         warning=true
                         announcement=crate::components::NoticeAnnouncement::Settled
                     />
-                    <div class="recipe-editor__actions">
+                    <BreweryActionGroup>
                         <Button disabled=Signal::derive(move || write_busy.get() || recovery_blocked.get() || !cleanup_debt.get().is_empty() || recovery_inventory.get() != RecoveryInventory::Ready) on:click=move |_| retry_pending.run(())>"Retry same request"</Button>
                         <Button variant=ButtonVariant::Secondary disabled=write_busy on:click=move |_| abandon_pending.run(())>"Keep original request"</Button>
-                    </div>
+                    </BreweryActionGroup>
                 })}
                 {move || match recovery_inventory.get() {
                     RecoveryInventory::Failed(error) => view! {
@@ -1745,8 +1745,10 @@ fn BrewEvidencePanel(intent: OperationIntent, brew_id: String) -> impl IntoView 
                 }/>
                 <Show when=move || recovery_blocked.get()>
                     {move || view! { <BreweryNotice title="Original request requires review" body=recovery_status.get().message() warning=true/> }}
+                    <BreweryActionGroup>
                     <Button disabled=read_busy on:click=move |_| { reconciliation_ready.set(false); load.run(()); }>"Verify current evidence"</Button>
                     <Button disabled=Signal::derive(move || !reconciliation_ready.get() || !context_valid.get() || write_busy.get()) on:click=move |_| finish_recovery_review.run(())>"Keep original identity and finish review"</Button>
+                    </BreweryActionGroup>
                     <p>"A missing item in the loaded evidence is not proof that the earlier write was absent. Finishing review does not send or replace that command."</p>
                 </Show>
                 <For each=move || reviewed_records.get() key=|(key, _)| key.clone() children=move |(_, status)| view! { <BreweryNotice title="Original identity retained after review" body=status.message()/> }/>
@@ -1809,7 +1811,7 @@ fn BrewEvidencePanel(intent: OperationIntent, brew_id: String) -> impl IntoView 
                                 <BrewProvenanceFact label="Record revision".to_owned() value=data.metadata_revision.to_string()/>
                             </dl>
                         </BreweryDisclosure>
-                        <div class="recipe-editor__actions">
+                        <BreweryActionGroup>
                             <Button
                                 disabled=blocked
                                 on:click=move |_| run_transition.run(BrewTransitionV1::Complete)
@@ -1829,7 +1831,7 @@ fn BrewEvidencePanel(intent: OperationIntent, brew_id: String) -> impl IntoView 
                                 disabled=blocked
                                 on:click=move |_| run_archive.run(!archived)
                             >{archive_label.to_string()}</Button>
-                        </div>
+                        </BreweryActionGroup>
                         <BreweryDraftField
                             id="brew-transition-reason"
                             label="Reason for reopen or terminal correction"
@@ -1962,13 +1964,13 @@ fn BrewEvidencePanel(intent: OperationIntent, brew_id: String) -> impl IntoView 
                                         unit=unit.clone()
                                         numeric=true
                                     />
-                                    <div class="recipe-editor__actions">
+                                    <BreweryActionGroup>
                                         <Button disabled=blocked on:click=record>"Record reading"</Button>
                                         {current.clone().map(|_| view! {
                                             <Button variant=ButtonVariant::Secondary disabled=blocked on:click=correct>"Correct selected"</Button>
                                             <Button variant=ButtonVariant::Secondary disabled=blocked on:click=retract>"Retract selected"</Button>
                                         })}
-                                    </div>
+                                    </BreweryActionGroup>
                                     {(!candidates.is_empty()).then(|| view! {
                                         <ul>
                                             {candidates.into_iter().map(|entry| {
@@ -2021,7 +2023,7 @@ fn BrewEvidencePanel(intent: OperationIntent, brew_id: String) -> impl IntoView 
                             value=Signal::from(note_text)
                              on_change=Callback::new(move |text: String| { last_field.set_value("brew-note".into()); input_generation.update(|generation| *generation += 1); note_text.set(text); })
                         />
-                        <div class="recipe-editor__actions">
+                        <BreweryActionGroup>
                             <Button
                                 disabled=blocked
                                 on:click=move |_| {
@@ -2044,7 +2046,7 @@ fn BrewEvidencePanel(intent: OperationIntent, brew_id: String) -> impl IntoView 
                                     }));
                                 }
                             >"Record note"</Button>
-                        </div>
+                        </BreweryActionGroup>
                         <p class="note-caption">
                             {if data.notes_truncated { "Showing the newest 50 notes; use the shared list operation for more." } else { "" }}
                         </p>
@@ -2100,10 +2102,10 @@ fn BrewEvidencePanel(intent: OperationIntent, brew_id: String) -> impl IntoView 
                                     <li>
                                         <p>{text}</p>
                                         <p class="note-caption">{format!("Updated {} · revision {revision}", format_timestamp(note_view.current.recorded_at))}</p>
-                                        <div class="recipe-editor__actions">
+                                        <BreweryActionGroup>
                                             <Button variant=ButtonVariant::Secondary disabled=blocked on:click=correct_note>"Correct with draft"</Button>
                                             <Button variant=ButtonVariant::Secondary disabled=blocked on:click=retract_note>"Retract"</Button>
-                                        </div>
+                                        </BreweryActionGroup>
                                     </li>
                                 }
                             }).collect_view()}

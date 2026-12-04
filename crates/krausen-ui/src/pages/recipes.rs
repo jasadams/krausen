@@ -2,7 +2,7 @@
 //! Recipe library over the same authorized operations as MCP.
 use crate::{
     components::{
-        BreweryDraftField, BreweryDraftSelect, BreweryNotice, BreweryPanel, Button, ButtonLink,
+        BreweryActionGroup, BreweryDraftField, BreweryDraftSelect, BreweryNotice, BreweryPanel, Button, ButtonLink,
         ButtonVariant, RecipeRevisionHistory,
     },
     pages::recipe_editor::HistoryAuthority,
@@ -439,7 +439,7 @@ fn RecipeLibrary(intent: OperationIntent) -> impl IntoView {
     });
     let filter_change = Callback::new(move |value: String| archived.set(value == "archived"));
     view! { <Show when=move || !context_valid.get()><BreweryNotice title="Workspace changed" body="Return to the original workspace to use this library." warning=true/></Show><div class="recipe-library" hidden=move || !context_valid.get()>
-        <header class="recipe-library__topbar"><span>"Recipes"</span><div class="recipe-library__actions"><ButtonLink href="/beerxml" variant=ButtonVariant::Secondary>"Import BeerXML"</ButtonLink><ButtonLink href="/recipe-editor/new">"New recipe"</ButtonLink></div></header>
+        <header class="recipe-library__topbar"><span>"Recipes"</span><BreweryActionGroup><ButtonLink href="/beerxml" variant=ButtonVariant::Secondary>"Import BeerXML"</ButtonLink><ButtonLink href="/recipe-editor/new">"New recipe"</ButtonLink></BreweryActionGroup></header>
         <crate::components::wayfinding::PageTitle text=Signal::derive(|| "Recipes".to_owned())/><div class="recipe-library__intro"><p class="kit-showcase__eyebrow">"Your brewing notebook"</p><h1 id="recipes-heading" tabindex="-1">"Good things "<em>"start here."</em></h1><p>"Recipes to refine, return to, and make your own."</p><p>"Brew history and equipment are available from each recipe."</p></div>
         <div class="recipe-library__content">
         <BreweryPanel title="Recipe library" description="Search saved recipes or show archived records.">
@@ -451,7 +451,7 @@ fn RecipeLibrary(intent: OperationIntent) -> impl IntoView {
                 let id = item.recipe_id.clone(); let title = item.title.clone(); let archived_item = item.archived; let recovery_item = item.needs_recovery; let revision = item.metadata_revision;
                 let history_id = id.clone(); let history_title = title.clone(); let archive_id = id.clone(); let recovery_id = id.clone();
                 view! { <li class="recipe-library__row"><div class="recipe-library__identity"><h3>{title.clone()}</h3>
-                    <p class="recipe-library__meta">{item.style.unwrap_or_else(|| "No style".into())}{item.batch_size_l.map(|v| format!(" · {v} L")).unwrap_or_default()}{format!(" · revision {}", item.revision)}{if archived_item { " · Archived" } else { "" }}</p></div><div class="recipe-library__actions">
+                    <p class="recipe-library__meta">{item.style.unwrap_or_else(|| "No style".into())}{item.batch_size_l.map(|v| format!(" · {v} L")).unwrap_or_default()}{format!(" · revision {}", item.revision)}{if archived_item { " · Archived" } else { "" }}</p></div><BreweryActionGroup>
                     {(!archived_item && !recovery_item).then(|| view! { <ButtonLink href=format!("/recipe-editor/{id}") variant=ButtonVariant::Secondary aria_label=format!("Open {title}")>"Open recipe"</ButtonLink> })}
                     {(!recovery_item).then(|| view! { <ButtonLink href=crate::utils::nav_state::brews_href(&item.recipe_id) variant=ButtonVariant::GhostMuted aria_label=format!("Brews for {title}")>"Brews"</ButtonLink> })}
                     {recovery_item.then(|| view! { <Button variant=ButtonVariant::Secondary aria_label=format!("Recover stored source for {title}") on:click=move |_| recover.run(recovery_id.clone())>"Recover stored source"</Button> })}
@@ -460,10 +460,10 @@ fn RecipeLibrary(intent: OperationIntent) -> impl IntoView {
                         let Some(request_id) = crate::utils::request_id::new_request_id() else { status.set("Unable to create request identity.".into()); return; };
                         execute_archive.run(ArchiveRecipe { intent: intent.get_value(), recipe_id: archive_id.clone(), expected_metadata_revision: revision, archived: !archived_item, request_id });
                     }>{if archived_item { "Restore" } else { "Archive" }}</Button> })}
-                </div></li> }
+                </BreweryActionGroup></li> }
             }).collect_view() }</ul>
-            <Show when=move || next.get().is_some()><Button variant=ButtonVariant::Secondary disabled=loading on:click=move |_| load.run(next.get_untracked())>"Load more recipes"</Button></Show>
-            <Show when=move || pending.get().is_some() && !blocked.get()><Button variant=ButtonVariant::Secondary disabled=saving on:click=move |_| { if let Some(command) = pending.get_untracked() { execute_archive.run(command); } }>"Retry previous request"</Button></Show>
+            <BreweryActionGroup><Show when=move || next.get().is_some()><Button variant=ButtonVariant::Secondary disabled=loading on:click=move |_| load.run(next.get_untracked())>"Load more recipes"</Button></Show>
+            <Show when=move || pending.get().is_some() && !blocked.get()><Button variant=ButtonVariant::Secondary disabled=saving on:click=move |_| { if let Some(command) = pending.get_untracked() { execute_archive.run(command); } }>"Retry previous request"</Button></Show></BreweryActionGroup>
         </BreweryPanel>
         {move || recovery.get().map(|(source, diagnostic)| { let href = format!("data:application/json;base64,{}", STANDARD.encode(source.as_bytes())); view! { <BreweryPanel title="Stored recipe source"><p>{diagnostic}</p><a href=href download="legacy-recipe.json">"Download stored source"</a><pre class="overflow-x-auto">{source}</pre></BreweryPanel> } })}
         {move || history.get().map(|(id, title)| view! { <RecipeRevisionHistory intent=intent.get_value() recipe_id=id recipe_title=title refresh_key=Signal::derive(|| 0_i64) authority=HistoryAuthority::callback(invalidate_context) selected_revision=selected_revision on_select=Callback::new(move |next| selected_revision.set(next))/> })}
