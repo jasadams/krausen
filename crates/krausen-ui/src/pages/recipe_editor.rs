@@ -2,7 +2,7 @@
 //! Recipe editor over the shared, authorized recipe operations.
 use crate::{
     components::{
-        BreweryDisclosure, BreweryDraftField, BreweryNotice, BreweryPanel, BreweryStale, BreweryTabs,
+        BreweryActionGroup, BreweryDisclosure, BreweryDraftField, BreweryNotice, BreweryPanel, BreweryStale, BreweryTabs,
         BreweryStyleNoRanges, BreweryStyleRangePlaceholder, Button, ButtonVariant, SelectedSavedRevision,
         printable_recipe::diagnostic_message,
     },
@@ -339,8 +339,8 @@ pub fn RecipeEditorPage() -> impl IntoView {
             Ok((_, Some(RecipeReadOutcome::NotFound), _)) => view! { <BreweryNotice title="Recipe not found" body="It may have been archived or belongs to another workspace."/> }.into_any(),
             Ok((_, Some(RecipeReadOutcome::Forbidden), _)) => view! { <BreweryNotice title="Access denied" body="You no longer have access to this workspace." warning=true/> }.into_any(),
             Ok((_, Some(RecipeReadOutcome::ContextChanged), _)) => view! { <BreweryNotice title="Account or workspace changed" body="Return to the original context and reopen this recipe." warning=true/> }.into_any(),
-            Err(error) if crate::utils::auth_refresh::is_auth_error(&error.to_string()) => view! { <BreweryNotice title="Session expired" body=EditorAccess::Expired.guidance() warning=true/><Button variant=ButtonVariant::Secondary on:click=move |_| load.refetch()>"Retry"</Button> }.into_any(),
-            _ => view! { <BreweryNotice title="Unable to load recipe" body="Your recipe could not be loaded. Retry when the connection is available." warning=true/><Button variant=ButtonVariant::Secondary on:click=move |_| load.refetch()>"Retry"</Button> }.into_any(),
+            Err(error) if crate::utils::auth_refresh::is_auth_error(&error.to_string()) => view! { <BreweryNotice title="Session expired" body=EditorAccess::Expired.guidance() warning=true actions=std::sync::Arc::new(move || view! { <Button variant=ButtonVariant::Secondary on:click=move |_| load.refetch()>"Retry"</Button> }.into_any())/> }.into_any(),
+            _ => view! { <BreweryNotice title="Unable to load recipe" body="Your recipe could not be loaded. Retry when the connection is available." warning=true actions=std::sync::Arc::new(move || view! { <Button variant=ButtonVariant::Secondary on:click=move |_| load.refetch()>"Retry"</Button> }.into_any())/> }.into_any(),
         } })}
     </Suspense> }
 }
@@ -1488,8 +1488,7 @@ fn RecipeForm(identity: EditorIdentity, initial: Option<RecipeSnapshot>, seed: O
     let editor_hidden = Signal::derive(move || (!context_visible.get() && !checking.get()) || !editor_ready.get());
     view! { <Show when=move || !context_visible.get()>
         <div class="recipe-editor-check-host" class:recipe-editor-check-host--checking=checking>
-        {move || view! { <BreweryNotice title=access.get().title() body=access.get().guidance() warning=true/> }}
-        <Button variant=ButtonVariant::Secondary disabled=Signal::derive(move || access.get() == EditorAccess::Checking) on:click=move |_| recheck.run(())>"Retry check"</Button>
+        {move || view! { <BreweryNotice title=access.get().title() body=access.get().guidance() warning=true actions=std::sync::Arc::new(move || view! { <Button variant=ButtonVariant::Secondary disabled=Signal::derive(move || access.get() == EditorAccess::Checking) on:click=move |_| recheck.run(())>"Retry check"</Button> }.into_any())/> }}
         </div>
     </Show>
         <Show when=move || context_visible.get() && !recovery_choice.get().is_empty()>
@@ -1498,9 +1497,16 @@ fn RecipeForm(identity: EditorIdentity, initial: Option<RecipeSnapshot>, seed: O
                     let restore_key = key.clone(); let discard_key = key;
                     let base = record.scope.base_revision.map(|n| format!("revision {n}")).unwrap_or_else(|| "new recipe".into());
                     let title = if record.draft.title().is_empty() { "Untitled" } else { record.draft.title() };
-                    view! { <div><p>{format!("Retained draft {} · {title} · based on {base}", index + 1)}</p><Button on:click=move |_| restore_recovery.run(restore_key.clone())>"Restore draft"</Button><Button variant=crate::components::ButtonVariant::Secondary on:click=move |_| discard_recovery.run(discard_key.clone())>"Discard retained draft"</Button></div> }
+                    view! { <BreweryPanel title=format!("Retained draft {} · {title} · based on {base}", index + 1)>
+                        <BreweryActionGroup>
+                            <Button on:click=move |_| restore_recovery.run(restore_key.clone())>"Restore draft"</Button>
+                            <Button variant=crate::components::ButtonVariant::Secondary on:click=move |_| discard_recovery.run(discard_key.clone())>"Discard retained draft"</Button>
+                        </BreweryActionGroup>
+                    </BreweryPanel> }
                 }).collect_view()}
-                <Button variant=crate::components::ButtonVariant::Secondary on:click=move |_| recovery_choice.set(Vec::new())>"Start a separate draft"</Button>
+                <BreweryActionGroup>
+                    <Button variant=crate::components::ButtonVariant::Secondary on:click=move |_| recovery_choice.set(Vec::new())>"Start a separate draft"</Button>
+                </BreweryActionGroup>
                 <p role="status">{move || status.text.get()}</p></section>
         </Show>
         <div class="recipe-editor" class:recipe-editor--checking=inert_now style:min-height=move || height_hold.get().map(|h| format!("{h}px")) hidden=editor_hidden>
