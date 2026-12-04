@@ -1488,7 +1488,8 @@ fn RecipeForm(identity: EditorIdentity, initial: Option<RecipeSnapshot>, seed: O
     let editor_hidden = Signal::derive(move || (!context_visible.get() && !checking.get()) || !editor_ready.get());
     view! { <Show when=move || !context_visible.get()>
         <div class="recipe-editor-check-host" class:recipe-editor-check-host--checking=checking>
-        {move || view! { <BreweryNotice title=access.get().title() body=access.get().guidance() warning=true actions=std::sync::Arc::new(move || view! { <Button variant=ButtonVariant::Secondary disabled=Signal::derive(move || access.get() == EditorAccess::Checking) on:click=move |_| recheck.run(())>"Retry check"</Button> }.into_any())/> }}
+        {move || view! { <BreweryNotice title=access.get().title() body=access.get().guidance() warning=true/> }}
+        <BreweryActionGroup><Button variant=ButtonVariant::Secondary disabled=Signal::derive(move || access.get() == EditorAccess::Checking) on:click=move |_| recheck.run(())>"Retry check"</Button></BreweryActionGroup>
         </div>
     </Show>
         <Show when=move || context_visible.get() && !recovery_choice.get().is_empty()>
