@@ -7,7 +7,7 @@ use super::brew_history_presentation::{
 };
 use crate::{
     components::{
-        BreweryDisclosure, BreweryMetric, BreweryPanel, Button, ButtonLink, ButtonVariant,
+        BreweryActionGroup, BreweryDisclosure, BreweryMetric, BreweryPanel, Button, ButtonLink, ButtonVariant,
         Checkbox, PrintableRecipe,
         brew_evidence_rows::{BrewMeasurementRow, BrewProvenanceFact},
     },
@@ -276,10 +276,10 @@ pub fn BrewHistoryView(
                             </td>
                             <td><span class="print-sheet__sub">{evidence_text}</span></td>
                             <td>
-                                <div class="recipe-editor__actions">
+                                <BreweryActionGroup>
                                     <ButtonLink href=crate::utils::nav_state::brew_href(&analysis, true) variant=ButtonVariant::Secondary>"Compare and feedback"</ButtonLink>
                                     <ButtonLink href=crate::utils::nav_state::brew_href(&evidence, false) variant=ButtonVariant::Ghost>"Open evidence"</ButtonLink>
-                                </div>
+                                </BreweryActionGroup>
                             </td>
                         </tr>
                     }
@@ -295,9 +295,9 @@ pub fn BrewHistoryView(
             <p class="note-caption">"End of retained brew history."</p>
         </Show>
         {embedded.then(|| view! {
-            <div class="recipe-editor__actions">
+            <BreweryActionGroup>
                 <ButtonLink href=crate::utils::nav_state::brews_href(&recipe_id.get_untracked()) variant=ButtonVariant::Secondary>"View full brew history"</ButtonLink>
-            </div>
+            </BreweryActionGroup>
         })}
     };
     if embedded {
@@ -876,10 +876,10 @@ pub fn BrewAnalysisPage() -> impl IntoView {
                     <h1 id="brew-compare-heading" tabindex="-1">"Plan versus actual"</h1>
                     <p>"Targets and planned formulation come from the immutable plan; recorded evidence is shown separately."</p>
                 </div>
-                <div class="recipe-editor__actions">
+                <BreweryActionGroup>
                     <Button variant=ButtonVariant::Secondary disabled=busy on:click=move |_| load_comparison.run(())>"Refresh"</Button>
                     <Button id="print-frozen-plan" variant=ButtonVariant::Secondary disabled=busy on:click=move |_| load_print.run(())>"Print frozen plan"</Button>
-                </div>
+                </BreweryActionGroup>
             </header>
             <p role="status">{move || message.get()}</p>
             {move || comparison.get().map(|brew| {
@@ -1022,9 +1022,9 @@ pub fn BrewAnalysisPage() -> impl IntoView {
                                 <p class="note-caption">"The plan is still the effective actual formulation; no amended rows to compare."</p>
                             }.into_any()
                         }}
-                        <div class="recipe-editor__actions">
+                        <BreweryActionGroup>
                             <Button disabled=Signal::derive(move || busy.get() || retry.get().is_some()) on:click=move |_| run_preview.run(())>"Preview selected feedback"</Button>
-                        </div>
+                        </BreweryActionGroup>
                         {move || preview.get().map(|preview_value| {
                             let selected_labels = preview_value.applied_change_ids.iter().map(|id| {
                                 changes_for_preview.iter()
@@ -1052,9 +1052,9 @@ pub fn BrewAnalysisPage() -> impl IntoView {
                                             {preview_value.diagnostics.iter().map(|diagnostic| view! { <li>{diagnostic_text(diagnostic)}</li> }).collect_view()}
                                         </ul>
                                     })}
-                                    <div class="recipe-editor__actions">
+                                    <BreweryActionGroup>
                                         <Button disabled=Signal::derive(move || busy.get() || retry.get().is_some()) on:click=move |_| apply.run(())>"Apply as new recipe revision"</Button>
-                                    </div>
+                                    </BreweryActionGroup>
                                 </BreweryPanel>
                             }
                         })}

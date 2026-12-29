@@ -190,14 +190,14 @@ fn CataloguePickerSelection(
             <BreweryDraftField id="catalogue-amount" label="Amount in recipe" value=Signal::from(amount) on_change=Callback::new(move |text| amount.set(text)) unit="kg" numeric=true/>
         </div>
         {move || selected_workspace.get().then(|| view! {
-            <div class="k-catalogue-manage">
+            <BreweryActionGroup>
                 <Button variant=ButtonVariant::Secondary size=ButtonSize::Sm disabled=Signal::derive(move || selected_archived.get() || busy.get() || archive_retrying.get()) on:click=move |_| on_edit.run(())>"Edit library entry"</Button>
                 <Show when=move || selected_archived.get() fallback=move || view! {
                     <Button variant=ButtonVariant::GhostDestructive size=ButtonSize::Sm disabled=Signal::derive(move || busy.get()) on:click=move |_| on_archive.run(true)>{move || if archive_retrying.get() { "Retry previous request" } else { "Archive" }}</Button>
                 }>
                     <Button variant=ButtonVariant::Secondary size=ButtonSize::Sm disabled=Signal::derive(move || busy.get()) on:click=move |_| on_archive.run(false)>{move || if archive_retrying.get() { "Retry previous request" } else { "Restore" }}</Button>
                 </Show>
-            </div>
+            </BreweryActionGroup>
         })}
         <p class="note-caption">"Specifications are copied into your recipe, so later library changes cannot change what you brewed."</p>
     }

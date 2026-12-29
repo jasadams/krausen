@@ -280,6 +280,7 @@ recipes/editor.spec.ts › recovered uncertain create retries its original reque
 recipes/editor.spec.ts › repeated diagnostics clear one at a time while the summary keeps its place during typing
 recipes/editor.spec.ts › repeated guarded Back Forward Stay preserves native entries and the exact draft position
 recipes/editor.spec.ts › retained draft stays isolated across sign-out and a different account
+recipes/editor.spec.ts › retained-draft choice lays its buttons out in the shared action group with a visible gap
 recipes/editor.spec.ts › revalidation never steals a newer deliberate account focus
 recipes/editor.spec.ts › save and leave waits for a successful revision before navigating
 recipes/editor.spec.ts › separate local drafts remain individually recoverable

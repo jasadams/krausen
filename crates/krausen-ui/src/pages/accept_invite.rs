@@ -16,7 +16,7 @@ use leptos::prelude::*;
 use leptos_router::hooks::use_params_map;
 
 use crate::components::{
-    Alert, AlertDescription, AlertTitle, AlertVariant, Button, ButtonVariant,
+    Alert, AlertDescription, AlertTitle, AlertVariant, BreweryActionGroup, Button, ButtonVariant,
 };
 use crate::server_fns::profile::{
     accept_invitation, decline_invitation, get_invitation_for_accept, InvitationDisplay,
@@ -379,7 +379,7 @@ fn ready_view(
             </div>
 
             // Action buttons
-            <div class="flex gap-3 justify-end">
+            <BreweryActionGroup end=true>
                 <Button
                     variant=ButtonVariant::Outline
                     disabled=is_processing
@@ -411,7 +411,7 @@ fn ready_view(
                         view! { <span>"Accept Invitation"</span> }.into_any()
                     }}
                 </Button>
-            </div>
+            </BreweryActionGroup>
         </div>
     }
 }

@@ -18,7 +18,7 @@ use leptos::prelude::*;
 use leptos_router::hooks::use_navigate;
 use phosphor_leptos::Icon;
 use crate::components::{
-    Alert, AlertDescription, AlertTitle, AlertVariant, Button, ButtonLink, ButtonSize,
+    Alert, AlertDescription, AlertTitle, AlertVariant, BreweryActionGroup, Button, ButtonLink, ButtonSize,
     ButtonVariant,
 };
 use crate::pages::auth::auth_layout::AuthLayout;
@@ -360,12 +360,14 @@ fn error_view() -> impl IntoView {
                     <Icon icon=phosphor_leptos::WARNING attr:class="w-8 h-8 text-error-foreground"/>
                 </div>
             </div>
+            <BreweryActionGroup>
             <ButtonLink href="/auth/recover-passkey" variant=ButtonVariant::Default class="w-full">
                 "Request New Recovery Link"
             </ButtonLink>
             <ButtonLink href="/login" variant=ButtonVariant::Outline class="w-full">
                 "Back to Login"
             </ButtonLink>
+            </BreweryActionGroup>
         </div>
     }
 }
