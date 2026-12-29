@@ -201,9 +201,10 @@ pub async fn account(srv: &TestServer) -> Account {
         &workspace_id
     )
     .unwrap();
-    let browser = session::create_authenticated_session(&srv.db, &srv.kv, &srv.secret, &user, &device())
-        .await
-        .unwrap();
+    let browser =
+        session::create_authenticated_session(&srv.db, &srv.kv, &srv.secret, &user, &device())
+            .await
+            .unwrap();
     Account {
         user_id: user.user_id.clone(),
         email,
@@ -214,26 +215,55 @@ pub async fn account(srv: &TestServer) -> Account {
     }
 }
 
-/// Register each `async fn(&TestServer)` scenario as a SQLite and a PostgreSQL test.
-macro_rules! both_backends {
-    ($($scenario:ident),+ $(,)?) => {
+/// Return a named cookie value from a response's `Set-Cookie` headers.
+pub fn set_cookie_value(response: &reqwest::Response, name: &str) -> Option<String> {
+    response
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .find_map(|v| v.strip_prefix(&format!("{name}=")))
+        .and_then(|v| v.split(';').next())
+        .map(str::to_owned)
+}
+
+/// Register each `async fn(&TestServer)` scenario as a SQLite and a PostgreSQL
+/// test, starting the server through `$start`.
+macro_rules! both_backends_with_start {
+    ($start:expr; $($scenario:ident),+ $(,)?) => {
         $(
             mod $scenario {
                 #[tokio::test]
                 async fn sqlite() {
                     let db = $crate::common::sqlite_db().await;
-                    let srv = $crate::common::start(&db).await;
+                    let srv = ($start)(&db).await;
                     super::$scenario(&srv).await;
                 }
 
                 #[tokio::test]
                 async fn postgres() {
                     let db = $crate::common::postgres_db().await;
-                    let srv = $crate::common::start(&db).await;
+                    let srv = ($start)(&db).await;
                     super::$scenario(&srv).await;
                 }
             }
         )+
+    };
+}
+pub(crate) use both_backends_with_start;
+
+/// Register each `async fn(&TestServer)` scenario as a SQLite and a PostgreSQL
+/// test using the default server configuration, or with `CLIENT_IP_HEADER`
+/// when a header is given before the scenarios.
+macro_rules! both_backends {
+    ($header:expr; $($scenario:ident),+ $(,)?) => {
+        $crate::common::both_backends_with_start!(
+            |db| $crate::common::start_with_client_ip_header(db, Some($header));
+            $($scenario),+
+        );
+    };
+    ($($scenario:ident),+ $(,)?) => {
+        $crate::common::both_backends_with_start!($crate::common::start; $($scenario),+);
     };
 }
 pub(crate) use both_backends;

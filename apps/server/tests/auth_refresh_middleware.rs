@@ -6,7 +6,7 @@
 
 mod common;
 
-use common::{Account, TestServer, account};
+use common::{Account, TestServer, account, set_cookie_value};
 use krausen_auth::jwt;
 use leptos::server_fn::ServerFn;
 use reqwest::StatusCode;
@@ -38,17 +38,6 @@ async fn post(srv: &TestServer, path: &str, cookie: Option<String>, ip: Option<&
         request = request.header("x-real-ip", ip);
     }
     request.send().await.unwrap()
-}
-
-fn set_cookie_value(response: &reqwest::Response, name: &str) -> Option<String> {
-    response
-        .headers()
-        .get_all("set-cookie")
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .find_map(|v| v.strip_prefix(&format!("{name}=")))
-        .and_then(|v| v.split(';').next())
-        .map(str::to_owned)
 }
 
 async fn expired_access_with_a_valid_refresh_is_refreshed_transparently(srv: &TestServer) {

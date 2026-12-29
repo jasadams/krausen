@@ -7,7 +7,7 @@
 
 mod common;
 
-use common::TestServer;
+use common::{TestServer, set_cookie_value};
 use krausen_auth::{password, user_service};
 use leptos::server_fn::ServerFn;
 use reqwest::StatusCode;
@@ -76,17 +76,6 @@ async fn expect_login_body(response: reqwest::Response, variant: &str) -> serde_
         "expected the {variant} login outcome, got: {body}"
     );
     body
-}
-
-fn set_cookie_value(response: &reqwest::Response, name: &str) -> Option<String> {
-    response
-        .headers()
-        .get_all("set-cookie")
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .find_map(|v| v.strip_prefix(&format!("{name}=")))
-        .and_then(|v| v.split(';').next())
-        .map(str::to_owned)
 }
 
 async fn session_ip(srv: &TestServer, refresh_token: &str) -> Option<String> {
@@ -233,37 +222,8 @@ async fn missing_or_invalid_configured_header_never_falls_back(srv: &TestServer)
     }
 }
 
-macro_rules! both_backends_with_configured_header {
-    ($($scenario:ident),+ $(,)?) => {
-        $(
-            mod $scenario {
-                #[tokio::test]
-                async fn sqlite() {
-                    let db = $crate::common::sqlite_db().await;
-                    let srv = $crate::common::start_with_client_ip_header(
-                        &db,
-                        Some("CF-Connecting-IP"),
-                    )
-                    .await;
-                    super::$scenario(&srv).await;
-                }
-
-                #[tokio::test]
-                async fn postgres() {
-                    let db = $crate::common::postgres_db().await;
-                    let srv = $crate::common::start_with_client_ip_header(
-                        &db,
-                        Some("CF-Connecting-IP"),
-                    )
-                    .await;
-                    super::$scenario(&srv).await;
-                }
-            }
-        )+
-    };
-}
-
-both_backends_with_configured_header!(
+common::both_backends!(
+    "CF-Connecting-IP";
     configured_header_drives_the_sign_in_limit,
     configured_header_is_recorded_in_session_records,
     configured_header_applies_to_refresh_session_records,

@@ -11,11 +11,11 @@
 //! `"unknown"` wherever no reverse proxy supplied a client-address header.
 //! See KYO-194.
 //!
-//! Both functions now live here so every caller — REST route handlers in
-//! `apps/server` and Leptos server functions in `krausen-ui` — shares one
-//! implementation. Callers that cannot supply a TCP peer address (most
-//! Leptos server fns, today) pass `None` explicitly, so the limitation is
-//! visible at the call site instead of baked into a separate copy.
+//! These extraction helpers now live here so every caller — REST route
+//! handlers in `apps/server` and Leptos server functions in `krausen-ui` —
+//! shares one implementation. Callers that cannot supply a TCP peer address
+//! (most Leptos server fns, today) pass `None` explicitly, so the limitation
+//! is visible at the call site instead of baked into a separate copy.
 
 use axum::http::{HeaderMap, HeaderName};
 use std::net::IpAddr;
@@ -23,18 +23,14 @@ use std::net::IpAddr;
 use crate::token_service::DeviceInfo;
 
 /// Extract device info (user agent, IP, country) from request headers using
-/// the default client-IP header precedence.
+/// the configured client-IP header, or the default precedence when
+/// `client_ip_header` is `None`.
 ///
-/// Used by login and signup endpoints that need to record device info for
-/// sessions. `oauth_client_id` is always `None` here — callers that need to
-/// attach an OAuth client id (MCP token issuance) set it on the returned
-/// `DeviceInfo` themselves rather than reimplementing extraction.
-pub fn extract_device_info(headers: &HeaderMap) -> DeviceInfo {
-    extract_device_info_with_header(headers, None)
-}
-
-/// Extract device info using the configured client-IP header, or the default
-/// precedence when `client_ip_header` is `None`.
+/// Production request paths must pass the configured `CLIENT_IP_HEADER` value;
+/// omitting it silently chooses the default header precedence. `oauth_client_id`
+/// is always `None` here — callers that need to attach an OAuth client id (MCP
+/// token issuance) set it on the returned `DeviceInfo` themselves rather than
+/// reimplementing extraction.
 ///
 /// The address comes from [`extract_client_ip_with_header`], the one place
 /// client-IP headers are read.
@@ -66,7 +62,10 @@ pub fn extract_device_info_with_header(
 /// Extract client IP from request headers with optional TCP peer address fallback,
 /// using the default client-IP header precedence.
 ///
-/// This is [`extract_client_ip_with_header`] with no configured header:
+/// This default-precedence wrapper is for callers that deliberately ignore
+/// `CLIENT_IP_HEADER`; production request paths must use
+/// [`extract_client_ip_with_header`] with the configured header. It is
+/// [`extract_client_ip_with_header`] with no configured header:
 ///
 /// 1. **`X-Real-IP`** (preferred) — a reverse proxy can set this from the
 ///    connection source and overwrite any client-supplied value.
