@@ -32,7 +32,9 @@ choice). A missing or invalid value falls back to the connection address (or
 overwrites, or visitors can fake their address. An empty or invalid header name
 stops startup with a message. When `CLIENT_IP_HEADER` is unset, the address comes
 from `X-Real-IP`, then the first `X-Forwarded-For` entry, then the connection
-address.
+address. Behind a reverse proxy with no configured header or client-address header,
+every visitor appears as the proxy's connection address and shares one rate-limit
+bucket.
 
 Switching workspace (`switch_workspace`) requires an active membership in the target
 workspace, saves it as the account's last workspace and re-mints the browser session

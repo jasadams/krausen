@@ -224,10 +224,11 @@ pub struct Config {
     /// Header named by `CLIENT_IP_HEADER`, validated once at startup.
     ///
     /// `None` keeps the default precedence (`X-Real-IP`, then the first
-    /// `X-Forwarded-For` entry). When `Some`, only this header is read for the
-    /// visitor's address; it must appear at most once and hold a single
-    /// address, and a missing or invalid value does not fall back to any other
-    /// header.
+    /// `X-Forwarded-For` entry, then the connection address where available).
+    /// When `Some`, only this header is read for the visitor's address; it must
+    /// appear at most once and hold a single address, and a missing or invalid
+    /// value falls back to the connection address (or `"unknown"`) rather than
+    /// any other header.
     pub client_ip_header: Option<HeaderName>,
 }
 

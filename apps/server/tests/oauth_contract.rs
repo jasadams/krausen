@@ -156,8 +156,13 @@ async fn approved_code(srv: &TestServer, who: &Account, client_id: &str) -> Stri
     query_value(&consent_callback(&resp), "code")
 }
 
-async fn exchange(srv: &TestServer, client_id: &str, code: &str) -> Value {
-    let resp = client()
+async fn exchange_with_headers(
+    srv: &TestServer,
+    client_id: &str,
+    code: &str,
+    headers: &[(&str, &str)],
+) -> Value {
+    let mut request = client()
         .post(token_url(srv))
         .form(&[
             ("grant_type", "authorization_code"),
@@ -165,12 +170,36 @@ async fn exchange(srv: &TestServer, client_id: &str, code: &str) -> Value {
             ("redirect_uri", CALLBACK),
             ("code", code),
             ("code_verifier", VERIFIER),
-        ])
-        .send()
-        .await
-        .unwrap();
+        ]);
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    let resp = request.send().await.unwrap();
     assert_eq!(resp.status(), 200);
     resp.json().await.unwrap()
+}
+
+async fn exchange(srv: &TestServer, client_id: &str, code: &str) -> Value {
+    exchange_with_headers(srv, client_id, code, &[]).await
+}
+
+async fn seed_oauth_code(srv: &TestServer, who: &Account, client_id: &str) -> String {
+    let code = redis_ops::generate_token();
+    redis_ops::store_oauth_state(
+        &srv.kv,
+        "oauth_code",
+        &code,
+        &json!({
+            "user_id": who.user_id,
+            "workspace_id": who.workspace_id,
+            "client_id": client_id,
+            "redirect_uri": CALLBACK,
+            "code_challenge": CHALLENGE,
+        }),
+    )
+    .await
+    .unwrap();
+    code
 }
 
 async fn error_of(resp: reqwest::Response, status: u16) -> Value {
@@ -987,39 +1016,11 @@ async fn assert_mcp_only(srv: &TestServer, who: &Account, token: &str) {
 
 async fn exchanged_and_refreshed_mcp_tokens_cannot_authorize_browser_or_rest(srv: &TestServer) {
     let who = account(srv).await;
-    let client_id = register(srv, &["https://example.com/callback"]).await;
+    let client_id = register(srv, &[CALLBACK]).await;
 
     // Seed a valid authorization code so the exchange is exercised on its own.
-    let code = redis_ops::generate_token();
-    redis_ops::store_oauth_state(
-        &srv.kv,
-        "oauth_code",
-        &code,
-        &json!({
-            "user_id": who.user_id,
-            "workspace_id": who.workspace_id,
-            "client_id": client_id,
-            "redirect_uri": "https://example.com/callback",
-            "code_challenge": CHALLENGE,
-        }),
-    )
-    .await
-    .unwrap();
-    let exchanged: Value = client()
-        .post(token_url(srv))
-        .form(&[
-            ("grant_type", "authorization_code"),
-            ("client_id", client_id.as_str()),
-            ("code", code.as_str()),
-            ("redirect_uri", "https://example.com/callback"),
-            ("code_verifier", VERIFIER),
-        ])
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+    let code = seed_oauth_code(srv, &who, &client_id).await;
+    let exchanged = exchange(srv, &client_id, &code).await;
     assert_eq!(exchanged["scope"], "mcp");
     let issued = exchanged["access_token"].as_str().unwrap();
     let refresh = exchanged["refresh_token"].as_str().unwrap();
@@ -1190,6 +1191,53 @@ async fn logout_all_clears_cookies_and_revokes_browser_oauth_authority(srv: &Tes
         .await
         .unwrap();
 }
+
+async fn oauth_token_records_configured_header_and_connection_fallback(srv: &TestServer) {
+    let who = account(srv).await;
+    let client_id = register(srv, &[CALLBACK]).await;
+
+    let code = seed_oauth_code(srv, &who, &client_id).await;
+    let exchanged = exchange_with_headers(
+        srv,
+        &client_id,
+        &code,
+        &[
+            ("cf-connecting-ip", "198.51.100.55"),
+            ("x-real-ip", "203.0.113.55"),
+            ("x-forwarded-for", "192.0.2.55"),
+        ],
+    )
+    .await;
+    let refresh = exchanged["refresh_token"].as_str().expect("refresh_token");
+    assert_eq!(
+        common::refresh_token_ip(srv, refresh).await.as_deref(),
+        Some("198.51.100.55"),
+        "the MCP token exchange must record the configured header's address"
+    );
+
+    let code = seed_oauth_code(srv, &who, &client_id).await;
+    let exchanged = exchange_with_headers(
+        srv,
+        &client_id,
+        &code,
+        &[
+            ("x-real-ip", "203.0.113.55"),
+            ("x-forwarded-for", "192.0.2.55"),
+        ],
+    )
+    .await;
+    let refresh = exchanged["refresh_token"].as_str().expect("refresh_token");
+    assert_eq!(
+        common::refresh_token_ip(srv, refresh).await.as_deref(),
+        Some("127.0.0.1"),
+        "a missing configured header must record the connection address, not X-Real-IP or X-Forwarded-For"
+    );
+}
+
+common::both_backends!(
+    "CF-Connecting-IP";
+    oauth_token_records_configured_header_and_connection_fallback,
+);
 
 common::both_backends!(
     authorize_rejects_unsupported_response_type,
