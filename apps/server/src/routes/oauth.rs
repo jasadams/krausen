@@ -14,11 +14,12 @@
 
 use axum::{
     Form, Json, Router,
-    extract::{Path, Query, State},
+    extract::{ConnectInfo, Path, Query, State},
     http::{HeaderMap, HeaderValue, StatusCode, header::SET_COOKIE},
     response::{Html, IntoResponse, Redirect, Response},
     routing::{get, post},
 };
+use std::net::SocketAddr;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{Duration, Utc};
 use krausen_auth::{jwt, redis_ops, request_meta, token_service, user_service};
@@ -543,6 +544,7 @@ struct TokenResponse {
 /// `POST /api/v1/oauth/token` — OAuth 2.0 Token Endpoint.
 async fn oauth_token(
     State(state): State<AppState>,
+    ConnectInfo(peer_addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     Form(params): Form<TokenRequest>,
 ) -> Result<Json<TokenResponse>, RouteError> {
@@ -556,10 +558,12 @@ async fn oauth_token(
     let _client = lookup_active_client(&state, &params.client_id).await?;
 
     match params.grant_type.as_str() {
-        "authorization_code" => handle_authorization_code(&state, &headers, &params)
-            .await
-            .map(Json)
-            .map_err(RouteError::from),
+        "authorization_code" => {
+            handle_authorization_code(&state, &headers, peer_addr, &params)
+                .await
+                .map(Json)
+                .map_err(RouteError::from)
+        }
         "refresh_token" => handle_refresh_token(&state, &headers, &params)
             .await
             .map(Json)
@@ -576,6 +580,7 @@ async fn oauth_token(
 async fn handle_authorization_code(
     state: &AppState,
     headers: &HeaderMap,
+    peer_addr: SocketAddr,
     params: &TokenRequest,
 ) -> Result<TokenResponse, (StatusCode, Json<serde_json::Value>)> {
     let code = params.code.as_deref().ok_or_else(|| {
@@ -702,6 +707,7 @@ async fn handle_authorization_code(
     let expires_at = Utc::now() + Duration::days(jwt_config.refresh_token_expire_days);
     let device_info = extract_device_info(
         headers,
+        Some(peer_addr),
         Some(&params.client_id),
         state.config.client_ip_header.as_ref(),
     );
@@ -1127,13 +1133,12 @@ fn valid_registration_redirect(uri: &str) -> bool {
 
 /// Extract device info from request headers (for refresh token storage).
 ///
-/// Wraps the canonical
-/// `krausen_auth::request_meta::extract_device_info_with_header` (passing the
-/// configured `CLIENT_IP_HEADER`) and attaches the registered OAuth
-/// `client_id` this refresh token was issued to — MCP client token storage
-/// needs to record which client requested the token, which the generic
-/// extractor has no way to know. It now only adds the one field the canonical
-/// version doesn't have.
+/// Wraps the canonical `krausen_auth::request_meta::extract_device_info`
+/// (passing the connection peer and configured `CLIENT_IP_HEADER`) and attaches
+/// the registered OAuth `client_id` this refresh token was issued to — MCP
+/// client token storage needs to record which client requested the token,
+/// which the generic extractor has no way to know. It now only adds the one
+/// field the canonical version doesn't have.
 ///
 /// # Behaviour changed here by KYO-194 — three ways, deliberately
 ///
@@ -1164,10 +1169,12 @@ fn valid_registration_redirect(uri: &str) -> bool {
 ///    introducing a new shape. See KYO-276 for the display consequence.
 fn extract_device_info(
     headers: &HeaderMap,
+    peer_addr: Option<SocketAddr>,
     oauth_client_id: Option<&str>,
     client_ip_header: Option<&axum::http::HeaderName>,
 ) -> token_service::DeviceInfo {
-    let mut device_info = request_meta::extract_device_info_with_header(headers, client_ip_header);
+    let mut device_info =
+        request_meta::extract_device_info(headers, peer_addr, client_ip_header);
     device_info.oauth_client_id = oauth_client_id.map(|s| s.to_string());
     device_info
 }

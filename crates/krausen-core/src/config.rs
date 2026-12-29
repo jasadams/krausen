@@ -225,8 +225,9 @@ pub struct Config {
     ///
     /// `None` keeps the default precedence (`X-Real-IP`, then the first
     /// `X-Forwarded-For` entry). When `Some`, only this header is read for the
-    /// visitor's address; missing or invalid values do not fall back to any
-    /// other header.
+    /// visitor's address; it must appear at most once and hold a single
+    /// address, and a missing or invalid value does not fall back to any other
+    /// header.
     pub client_ip_header: Option<HeaderName>,
 }
 
@@ -235,9 +236,15 @@ impl Config {
     ///
     /// Panics on missing required variables — fail fast at startup.
     pub fn from_env() -> Self {
-        let client_ip_header_value = env::var("CLIENT_IP_HEADER").ok();
-        let client_ip_header = parse_client_ip_header(client_ip_header_value.as_deref())
-            .unwrap_or_else(|message| panic!("{message}"));
+        let client_ip_header = match env::var("CLIENT_IP_HEADER") {
+            Ok(value) => parse_client_ip_header(Some(&value))
+                .unwrap_or_else(|message| panic!("{message}")),
+            Err(env::VarError::NotPresent) => None,
+            Err(env::VarError::NotUnicode(_)) => panic!(
+                "CLIENT_IP_HEADER is not valid Unicode; set it to a valid HTTP header \
+                 name such as X-Real-IP or X-Client-IP, or unset it"
+            ),
+        };
 
         // Determine deployment mode.
         // KRAUSEN_MODE takes precedence; fall back to SELF_HOSTED for backward compat.

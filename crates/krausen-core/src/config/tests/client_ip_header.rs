@@ -55,11 +55,15 @@ fn rejects_invalid_header_names_with_a_clear_message() {
 }
 
 #[test]
-fn env_setting_is_read_once_in_config() {
+fn env_setting_is_read_once_in_config_and_rejects_non_unicode() {
     assert_eq!(
         SRC.matches("env::var(\"CLIENT_IP_HEADER\")").count(),
         1,
         "CLIENT_IP_HEADER must be read into Config once at startup"
+    );
+    assert!(
+        SRC.contains("Err(env::VarError::NotUnicode(_))"),
+        "a non-Unicode CLIENT_IP_HEADER must be a startup error, not treated as unset"
     );
     assert!(
         SRC.contains("client_ip_header,"),

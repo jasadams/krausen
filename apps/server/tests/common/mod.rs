@@ -154,9 +154,12 @@ pub async fn start_with_client_ip_header(
         mcp_sessions: krausen_auth::mcp_session_manager::MCPSessionManager::new(kv.clone()),
     };
     let handle = tokio::spawn(async move {
-        axum::serve(listener, krausen_server::build_router(state))
-            .await
-            .unwrap()
+        axum::serve(
+            listener,
+            krausen_server::wrap_service(krausen_server::build_router(state)),
+        )
+        .await
+        .unwrap()
     });
     TestServer {
         base,

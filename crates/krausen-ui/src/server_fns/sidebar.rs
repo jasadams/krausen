@@ -99,8 +99,9 @@ pub async fn switch_workspace(workspace_id: String) -> Result<(), ServerFnError>
     let headers: axum::http::HeaderMap = leptos_axum::extract()
         .await
         .map_err(|e| ServerFnError::new(format!("Failed to extract headers: {e}")))?;
-    let device = super::auth::extract_device_info_with_header(
+    let device = super::auth::extract_device_info(
         &headers,
+        ctx.peer_addr,
         ctx.config.client_ip_header.as_ref(),
     );
 

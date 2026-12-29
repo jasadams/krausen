@@ -13,9 +13,8 @@
 //!
 //! These extraction helpers now live here so every caller — REST route
 //! handlers in `apps/server` and Leptos server functions in `krausen-ui` —
-//! shares one implementation. Callers that cannot supply a TCP peer address
-//! (most Leptos server fns, today) pass `None` explicitly, so the limitation
-//! is visible at the call site instead of baked into a separate copy.
+//! shares one implementation. Callers without connection information pass
+//! `None` for the peer address explicitly.
 
 use axum::http::{HeaderMap, HeaderName};
 use std::net::IpAddr;
@@ -23,19 +22,20 @@ use std::net::IpAddr;
 use crate::token_service::DeviceInfo;
 
 /// Extract device info (user agent, IP, country) from request headers using
-/// the configured client-IP header, or the default precedence when
-/// `client_ip_header` is `None`.
+/// `client_ip_header` when set, or the default client-IP header precedence.
 ///
-/// Production request paths must pass the configured `CLIENT_IP_HEADER` value;
-/// omitting it silently chooses the default header precedence. `oauth_client_id`
-/// is always `None` here — callers that need to attach an OAuth client id (MCP
-/// token issuance) set it on the returned `DeviceInfo` themselves rather than
+/// Production request paths must pass the configured `CLIENT_IP_HEADER` value
+/// and the connection peer address when available; omitting the header setting
+/// silently chooses the default header precedence. `oauth_client_id` is always
+/// `None` here — callers that need to attach an OAuth client id (MCP token
+/// issuance) set it on the returned `DeviceInfo` themselves rather than
 /// reimplementing extraction.
 ///
-/// The address comes from [`extract_client_ip_with_header`], the one place
-/// client-IP headers are read.
-pub fn extract_device_info_with_header(
+/// The address comes from [`extract_client_ip`], the one place client-IP
+/// headers are read.
+pub fn extract_device_info(
     headers: &HeaderMap,
+    peer_addr: Option<std::net::SocketAddr>,
     client_ip_header: Option<&HeaderName>,
 ) -> DeviceInfo {
     let user_agent = headers
@@ -43,7 +43,7 @@ pub fn extract_device_info_with_header(
         .and_then(|v| v.to_str().ok())
         .map(|s| s.to_string());
 
-    let ip_address = extract_client_ip_with_header(headers, None, client_ip_header);
+    let ip_address = extract_client_ip(headers, peer_addr, client_ip_header);
 
     let country_code = headers
         .get("cf-ipcountry")
@@ -59,13 +59,15 @@ pub fn extract_device_info_with_header(
     }
 }
 
-/// Extract client IP from request headers with optional TCP peer address fallback,
-/// using the default client-IP header precedence.
+/// Extract client IP from request headers, optionally restricted to one
+/// configured header, with a TCP peer address fallback.
 ///
-/// This default-precedence wrapper is for callers that deliberately ignore
-/// `CLIENT_IP_HEADER`; production request paths must use
-/// [`extract_client_ip_with_header`] with the configured header. It is
-/// [`extract_client_ip_with_header`] with no configured header:
+/// This is the single place client-IP headers are read. Header-sourced values
+/// are validated with `IpAddr::parse()` and returned as the trimmed input text
+/// (the address text is not normalised). Invalid or missing header values fall
+/// through to the TCP peer address, then `"unknown"`.
+///
+/// When `client_ip_header` is `None`, the precedence is:
 ///
 /// 1. **`X-Real-IP`** (preferred) — a reverse proxy can set this from the
 ///    connection source and overwrite any client-supplied value.
@@ -73,8 +75,12 @@ pub fn extract_device_info_with_header(
 ///    to an existing value, so a client can inject a fake first entry.
 /// 3. **Peer address** — the direct TCP socket address.
 ///
-/// All header-sourced values are validated with `IpAddr::parse()` to ensure only valid
-/// IPv4/IPv6 addresses are accepted (defense-in-depth against malformed headers).
+/// When `client_ip_header` is `Some(header)` (from `CLIENT_IP_HEADER`), only
+/// that header is read. It must appear at most once and hold a single IPv4 or
+/// IPv6 address; repeated headers and comma-separated lists are invalid, so
+/// `X-Forwarded-For` is not a good choice. A missing or invalid value falls
+/// through to the peer address when available, otherwise `"unknown"`; no other
+/// header is ever consulted.
 ///
 /// Returns `"unknown"` if no valid IP can be determined.
 ///
@@ -87,50 +93,30 @@ pub fn extract_device_info_with_header(
 /// headers.insert("x-real-ip", "1.2.3.4".parse().unwrap());
 /// headers.insert("x-forwarded-for", "8.8.8.8, 1.2.3.4".parse().unwrap());
 /// // X-Real-IP wins even though XFF is also present:
-/// assert_eq!(extract_client_ip(&headers, None), "1.2.3.4");
+/// assert_eq!(extract_client_ip(&headers, None, None), "1.2.3.4");
 /// ```
-pub fn extract_client_ip(headers: &HeaderMap, peer_addr: Option<std::net::SocketAddr>) -> String {
-    extract_client_ip_with_header(headers, peer_addr, None)
-}
-
-/// Extract client IP from request headers, optionally restricted to one
-/// configured header.
-///
-/// This is the single place client-IP headers are read.
-///
-/// When `client_ip_header` is `None`, the precedence is:
-///
-/// 1. **`X-Real-IP`** (preferred) — a reverse proxy can set this from the
-///    connection source and overwrite any client-supplied value.
-/// 2. **`X-Forwarded-For`** (fallback, first entry) — proxies commonly append
-///    to an existing value, so a client can inject a fake first entry.
-/// 3. **Peer address** — the direct TCP socket address.
-///
-/// When `client_ip_header` is `Some(header)` (from `CLIENT_IP_HEADER`), only
-/// that header is read. If it is missing or its value is not a valid IPv4 or
-/// IPv6 address, the result falls to the peer address when available and
-/// otherwise `"unknown"`; no other header is ever consulted.
-///
-/// All header-sourced values are validated with `IpAddr::parse()` to ensure only valid
-/// IPv4/IPv6 addresses are accepted (defense-in-depth against malformed headers).
-///
-/// Returns `"unknown"` if no valid IP can be determined.
-pub fn extract_client_ip_with_header(
+pub fn extract_client_ip(
     headers: &HeaderMap,
     peer_addr: Option<std::net::SocketAddr>,
     client_ip_header: Option<&HeaderName>,
 ) -> String {
     let header_ip = match client_ip_header {
-        Some(header) => headers
-            .get(header)
-            .and_then(|v| v.to_str().ok())
-            .and_then(parse_ip),
+        Some(header) => {
+            let mut values = headers.get_all(header).iter();
+            match (values.next(), values.next()) {
+                (Some(value), None) => {
+                    value.to_str().ok().and_then(valid_ip).map(str::to_owned)
+                }
+                _ => None,
+            }
+        }
         None => {
             // 1. X-Real-IP — a proxy that sets it can overwrite client values.
             let real_ip = headers
                 .get("x-real-ip")
                 .and_then(|v| v.to_str().ok())
-                .and_then(parse_ip);
+                .and_then(valid_ip)
+                .map(str::to_owned);
 
             // 2. X-Forwarded-For — proxies commonly append rather than replace,
             //    so clients can inject fake first entries. Use first as fallback.
@@ -139,7 +125,8 @@ pub fn extract_client_ip_with_header(
                     .get("x-forwarded-for")
                     .and_then(|v| v.to_str().ok())
                     .and_then(|xff| xff.split(',').next())
-                    .and_then(parse_ip)
+                    .and_then(valid_ip)
+                    .map(str::to_owned)
             })
         }
     };
@@ -150,12 +137,9 @@ pub fn extract_client_ip_with_header(
         .unwrap_or_else(|| "unknown".to_string())
 }
 
-fn parse_ip(raw: &str) -> Option<String> {
+fn valid_ip(raw: &str) -> Option<&str> {
     let ip = raw.trim();
-    if ip.is_empty() {
-        return None;
-    }
-    ip.parse::<IpAddr>().ok().map(|ip| ip.to_string())
+    (!ip.is_empty() && ip.parse::<IpAddr>().is_ok()).then_some(ip)
 }
 
 #[cfg(test)]
@@ -169,7 +153,7 @@ mod tests {
         headers.insert("x-real-ip", "10.0.0.1".parse().unwrap());
         headers.insert("x-forwarded-for", "8.8.8.8, 10.0.0.1".parse().unwrap());
 
-        assert_eq!(extract_client_ip(&headers, None), "10.0.0.1");
+        assert_eq!(extract_client_ip(&headers, None, None), "10.0.0.1");
     }
 
     #[test]
@@ -177,7 +161,7 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.insert("x-forwarded-for", "1.2.3.4, 5.6.7.8".parse().unwrap());
 
-        assert_eq!(extract_client_ip(&headers, None), "1.2.3.4");
+        assert_eq!(extract_client_ip(&headers, None, None), "1.2.3.4");
     }
 
     #[test]
@@ -185,13 +169,13 @@ mod tests {
         let headers = HeaderMap::new();
         let peer = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 42)), 12345);
 
-        assert_eq!(extract_client_ip(&headers, Some(peer)), "192.168.1.42");
+        assert_eq!(extract_client_ip(&headers, Some(peer), None), "192.168.1.42");
     }
 
     #[test]
     fn returns_unknown_when_nothing_available() {
         let headers = HeaderMap::new();
-        assert_eq!(extract_client_ip(&headers, None), "unknown");
+        assert_eq!(extract_client_ip(&headers, None, None), "unknown");
     }
 
     #[test]
@@ -200,7 +184,7 @@ mod tests {
         headers.insert("x-real-ip", "  ".parse().unwrap());
         headers.insert("x-forwarded-for", "1.2.3.4".parse().unwrap());
 
-        assert_eq!(extract_client_ip(&headers, None), "1.2.3.4");
+        assert_eq!(extract_client_ip(&headers, None, None), "1.2.3.4");
     }
 
     #[test]
@@ -208,7 +192,7 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.insert("x-forwarded-for", " 1.2.3.4 , 5.6.7.8".parse().unwrap());
 
-        assert_eq!(extract_client_ip(&headers, None), "1.2.3.4");
+        assert_eq!(extract_client_ip(&headers, None, None), "1.2.3.4");
     }
 
     #[test]
@@ -217,7 +201,7 @@ mod tests {
         headers.insert("x-forwarded-for", "  ".parse().unwrap());
         let peer = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), 8080);
 
-        assert_eq!(extract_client_ip(&headers, Some(peer)), "127.0.0.1");
+        assert_eq!(extract_client_ip(&headers, Some(peer), None), "127.0.0.1");
     }
 
     #[test]
@@ -227,7 +211,7 @@ mod tests {
         headers.insert("x-forwarded-for", "1.2.3.4".parse().unwrap());
 
         // Falls through to XFF because X-Real-IP is not a valid IP
-        assert_eq!(extract_client_ip(&headers, None), "1.2.3.4");
+        assert_eq!(extract_client_ip(&headers, None, None), "1.2.3.4");
     }
 
     #[test]
@@ -237,7 +221,7 @@ mod tests {
         let peer = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)), 8080);
 
         // First XFF entry is not a valid IP, falls through to peer
-        assert_eq!(extract_client_ip(&headers, Some(peer)), "10.0.0.1");
+        assert_eq!(extract_client_ip(&headers, Some(peer), None), "10.0.0.1");
     }
 
     #[test]
@@ -245,7 +229,18 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.insert("x-real-ip", "2001:db8::1".parse().unwrap());
 
-        assert_eq!(extract_client_ip(&headers, None), "2001:db8::1");
+        assert_eq!(extract_client_ip(&headers, None, None), "2001:db8::1");
+    }
+
+    #[test]
+    fn default_path_preserves_valid_ipv6_text() {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-real-ip", " 2001:DB8::1 ".parse().unwrap());
+        assert_eq!(extract_client_ip(&headers, None, None), "2001:DB8::1");
+
+        let mut headers = HeaderMap::new();
+        headers.insert("x-forwarded-for", " ::FFFF:1.2.3.4 , 203.0.113.1".parse().unwrap());
+        assert_eq!(extract_client_ip(&headers, None, None), "::FFFF:1.2.3.4");
     }
 
     #[test]
@@ -254,7 +249,7 @@ mod tests {
         headers.insert("x-real-ip", "garbage".parse().unwrap());
         headers.insert("x-forwarded-for", "also-garbage".parse().unwrap());
 
-        assert_eq!(extract_client_ip(&headers, None), "unknown");
+        assert_eq!(extract_client_ip(&headers, None, None), "unknown");
     }
 
     fn configured(name: &str) -> HeaderName {
@@ -270,7 +265,7 @@ mod tests {
         let header = configured("CF-Connecting-IP");
 
         assert_eq!(
-            extract_client_ip_with_header(&headers, None, Some(&header)),
+            extract_client_ip(&headers, None, Some(&header)),
             "198.51.100.23"
         );
     }
@@ -283,12 +278,12 @@ mod tests {
         let header = configured("CF-Connecting-IP");
 
         assert_eq!(
-            extract_client_ip_with_header(&headers, None, Some(&header)),
+            extract_client_ip(&headers, None, Some(&header)),
             "unknown"
         );
         let peer = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)), 8080);
         assert_eq!(
-            extract_client_ip_with_header(&headers, Some(peer), Some(&header)),
+            extract_client_ip(&headers, Some(peer), Some(&header)),
             "10.0.0.1"
         );
     }
@@ -302,12 +297,12 @@ mod tests {
         let header = configured("CF-Connecting-IP");
 
         assert_eq!(
-            extract_client_ip_with_header(&headers, None, Some(&header)),
+            extract_client_ip(&headers, None, Some(&header)),
             "unknown"
         );
         let peer = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2)), 8080);
         assert_eq!(
-            extract_client_ip_with_header(&headers, Some(peer), Some(&header)),
+            extract_client_ip(&headers, Some(peer), Some(&header)),
             "10.0.0.2"
         );
     }
@@ -318,13 +313,14 @@ mod tests {
         for (raw, expected) in [
             ("198.51.100.44", "198.51.100.44"),
             ("2001:db8::44", "2001:db8::44"),
+            ("2001:DB8::44", "2001:DB8::44"),
         ] {
             let mut headers = HeaderMap::new();
             headers.insert("cf-connecting-ip", raw.parse().unwrap());
             headers.insert("x-real-ip", "203.0.113.1".parse().unwrap());
 
             assert_eq!(
-                extract_client_ip_with_header(&headers, None, Some(&header)),
+                extract_client_ip(&headers, None, Some(&header)),
                 expected
             );
         }
@@ -339,7 +335,7 @@ mod tests {
             headers.insert("x-real-ip", "203.0.113.1".parse().unwrap());
 
             assert_eq!(
-                extract_client_ip_with_header(&headers, None, Some(&header)),
+                extract_client_ip(&headers, None, Some(&header)),
                 "unknown"
             );
         }
@@ -352,8 +348,24 @@ mod tests {
         headers.insert("cf-connecting-ip", "  198.51.100.5  ".parse().unwrap());
 
         assert_eq!(
-            extract_client_ip_with_header(&headers, None, Some(&header)),
+            extract_client_ip(&headers, None, Some(&header)),
             "198.51.100.5"
+        );
+    }
+
+    #[test]
+    fn configured_header_must_appear_only_once() {
+        let header = configured("CF-Connecting-IP");
+        let mut headers = HeaderMap::new();
+        headers.append("cf-connecting-ip", "198.51.100.1".parse().unwrap());
+        headers.append("cf-connecting-ip", "198.51.100.2".parse().unwrap());
+        headers.insert("x-real-ip", "203.0.113.1".parse().unwrap());
+        let peer = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 3)), 8080);
+
+        assert_eq!(extract_client_ip(&headers, None, Some(&header)), "unknown");
+        assert_eq!(
+            extract_client_ip(&headers, Some(peer), Some(&header)),
+            "10.0.0.3"
         );
     }
 
@@ -365,7 +377,7 @@ mod tests {
         headers.insert("x-real-ip", "203.0.113.1".parse().unwrap());
         headers.insert("x-forwarded-for", "192.0.2.1".parse().unwrap());
 
-        let info = extract_device_info_with_header(&headers, Some(&header));
+        let info = extract_device_info(&headers, None, Some(&header));
         assert_eq!(info.ip_address.as_deref(), Some("2001:db8::5"));
     }
 }

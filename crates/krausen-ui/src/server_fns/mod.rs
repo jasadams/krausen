@@ -20,6 +20,8 @@ pub mod workspace;
 pub struct ServerContext {
     pub db: krausen_core::DbPool,
     pub config: std::sync::Arc<krausen_core::Config>,
+    /// Direct TCP peer address supplied by Axum's `ConnectInfo`, when present.
+    pub peer_addr: Option<std::net::SocketAddr>,
     pub auth_state: krausen_auth::middleware::AuthState,
     pub encryption_key: Option<std::sync::Arc<[u8; 32]>>,
     pub kv: Option<krausen_core::KVPool>,
@@ -146,8 +148,8 @@ impl AuthFlowContext {
         })?;
         let kv = ctx.kv()?;
         let client_ip_header = ctx.config.client_ip_header.as_ref();
-        let ip = auth::extract_client_ip_with_header(&headers, client_ip_header);
-        let device = auth::extract_device_info_with_header(&headers, client_ip_header);
+        let ip = auth::extract_client_ip(&headers, ctx.peer_addr, client_ip_header);
+        let device = auth::extract_device_info(&headers, ctx.peer_addr, client_ip_header);
         Ok(Self {
             ctx,
             kv,

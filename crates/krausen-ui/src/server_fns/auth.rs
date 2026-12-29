@@ -525,7 +525,7 @@ pub async fn passkey_recovery_start(email: String) -> Result<(), ServerFnError> 
         .ok_or_else(|| ServerFnError::new("KV store not available"))?;
 
     let client_ip_header = ctx.config.client_ip_header.as_ref();
-    let ip = extract_client_ip_with_header(&headers, client_ip_header);
+    let ip = extract_client_ip(&headers, ctx.peer_addr, client_ip_header);
     let email = email.to_lowercase();
     let email = email.trim();
 
@@ -720,8 +720,8 @@ pub async fn passkey_login_complete(
         .await
         .map_err(|e| ServerFnError::new(format!("Failed to extract headers: {e}")))?;
     let client_ip_header = ctx.config.client_ip_header.as_ref();
-    let ip = extract_client_ip_with_header(&headers, client_ip_header);
-    let device = extract_device_info_with_header(&headers, client_ip_header);
+    let ip = extract_client_ip(&headers, ctx.peer_addr, client_ip_header);
+    let device = extract_device_info(&headers, ctx.peer_addr, client_ip_header);
 
     let result = passkey_login_complete_service(krausen_auth::auth_service::PasskeyLoginCompleteParams {
         db: &ctx.db,
@@ -875,7 +875,11 @@ pub async fn passkey_recovery_complete(
     let headers: axum::http::HeaderMap = leptos_axum::extract()
         .await
         .map_err(|e| ServerFnError::new(format!("Failed to extract headers: {e}")))?;
-    let device = extract_device_info_with_header(&headers, ctx.config.client_ip_header.as_ref());
+    let device = extract_device_info(
+        &headers,
+        ctx.peer_addr,
+        ctx.config.client_ip_header.as_ref(),
+    );
     let recovery_session_token =
         krausen_auth::cookies::get_cookie_value(&headers, "recovery_session");
 
@@ -954,44 +958,31 @@ pub(crate) fn set_session_cookies(sess: &krausen_auth::session::AuthenticatedSes
     }
 }
 
-/// Extract the client IP from request headers using the default precedence.
+/// Extract the client IP from request headers and the connection peer address.
 ///
-/// Delegates to the canonical `krausen_auth::request_meta::extract_client_ip`.
-/// Production call sites use [`extract_client_ip_with_header`] so the
-/// `CLIENT_IP_HEADER` setting applies; this default-precedence wrapper remains
-/// for the unit tests that pin that default path.
-///
-/// No peer address is available here without extending the server-fn
-/// extraction path (`leptos_axum::extract`) to pull `ConnectInfo<SocketAddr>`,
-/// so `None` is passed explicitly.
-#[cfg(all(test, feature = "ssr"))]
-pub(crate) fn extract_client_ip(headers: &axum::http::HeaderMap) -> String {
-    krausen_auth::request_meta::extract_client_ip(headers, None)
-}
-
-/// Extract the client IP using the configured header when set.
-///
-/// Delegates to the canonical
-/// `krausen_auth::request_meta::extract_client_ip_with_header`, passing no peer
-/// address for the same reason as [`extract_client_ip`].
+/// Delegates to the canonical `krausen_auth::request_meta::extract_client_ip`,
+/// passing the server-fn request's connection peer and configured
+/// `CLIENT_IP_HEADER`.
 #[cfg(feature = "ssr")]
-pub(crate) fn extract_client_ip_with_header(
+pub(crate) fn extract_client_ip(
     headers: &axum::http::HeaderMap,
+    peer_addr: Option<std::net::SocketAddr>,
     client_ip_header: Option<&axum::http::HeaderName>,
 ) -> String {
-    krausen_auth::request_meta::extract_client_ip_with_header(headers, None, client_ip_header)
+    krausen_auth::request_meta::extract_client_ip(headers, peer_addr, client_ip_header)
 }
 
-/// Extract device info using the configured client-IP header when set.
+/// Extract device info using the connection peer address and configured
+/// client-IP header when set.
 ///
-/// Delegates to
-/// `krausen_auth::request_meta::extract_device_info_with_header`.
+/// Delegates to `krausen_auth::request_meta::extract_device_info`.
 #[cfg(feature = "ssr")]
-pub(crate) fn extract_device_info_with_header(
+pub(crate) fn extract_device_info(
     headers: &axum::http::HeaderMap,
+    peer_addr: Option<std::net::SocketAddr>,
     client_ip_header: Option<&axum::http::HeaderName>,
 ) -> krausen_auth::token_service::DeviceInfo {
-    krausen_auth::request_meta::extract_device_info_with_header(headers, client_ip_header)
+    krausen_auth::request_meta::extract_device_info(headers, peer_addr, client_ip_header)
 }
 
 /// The one INFO line `recovery_start`'s fire-and-forget send task emits
@@ -1046,32 +1037,29 @@ mod tests {
     use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
     /// Pins the server-function wrapper and the canonical function it calls:
-    /// the wrapper passes no peer address, so with no IP header it returns the
-    /// shared `"unknown"`; the canonical function does use a peer address when
-    /// one is supplied.
+    /// the wrapper passes through the connection peer address, while with no
+    /// headers and no peer address it returns the shared `"unknown"`.
     #[test]
     fn extract_client_ip_from_leptos_server_fn_path() {
         let headers = axum::http::HeaderMap::new();
 
-        // 1. The wrapper this crate calls: no peer address is threaded through
-        //    the server-fn extraction path.
         assert_eq!(
-            super::extract_client_ip(&headers),
+            super::extract_client_ip(&headers, None, None),
             "unknown",
-            "server-fn wrapper passes peer_addr: None, so with no IP headers \
-             this must still be the shared \"unknown\" bucket"
+            "with no headers and no peer address this must still be the shared \
+             \"unknown\" bucket"
         );
 
-        // 2. The canonical function honours a supplied peer address.
         let peer = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7)), 54321);
         assert_eq!(
-            krausen_auth::request_meta::extract_client_ip(&headers, Some(peer)),
-            "203.0.113.7"
+            super::extract_client_ip(&headers, Some(peer), None),
+            "203.0.113.7",
+            "the server-fn wrapper must pass the connection peer address through"
         );
     }
 
     /// Guards the wrapper's delegation to canonical header handling — the
-    /// precedence and validation rules, exercised through
+    /// precedence, configured-header and validation rules, exercised through
     /// `super::extract_client_ip` rather than the canonical function, so a
     /// regression to a hand-rolled copy in this file would fail here.
     #[test]
@@ -1080,15 +1068,25 @@ mod tests {
         headers.insert("x-forwarded-for", "8.8.8.8".parse().unwrap());
         headers.insert("x-real-ip", "1.2.3.4".parse().unwrap());
         assert_eq!(
-            super::extract_client_ip(&headers),
+            super::extract_client_ip(&headers, None, None),
             "1.2.3.4",
             "unspoofable X-Real-IP must win over client-appendable X-Forwarded-For"
+        );
+
+        let configured = axum::http::HeaderName::from_static("cf-connecting-ip");
+        let mut with_configured = axum::http::HeaderMap::new();
+        with_configured.insert("cf-connecting-ip", "2001:DB8::9".parse().unwrap());
+        with_configured.insert("x-real-ip", "1.2.3.4".parse().unwrap());
+        assert_eq!(
+            super::extract_client_ip(&with_configured, None, Some(&configured)),
+            "2001:DB8::9",
+            "a configured header must win over the default headers"
         );
 
         let mut bad = axum::http::HeaderMap::new();
         bad.insert("x-real-ip", "not-an-ip".parse().unwrap());
         assert_eq!(
-            super::extract_client_ip(&bad),
+            super::extract_client_ip(&bad, None, None),
             "unknown",
             "malformed header values must be rejected, not stored verbatim"
         );

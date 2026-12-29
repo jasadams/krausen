@@ -226,18 +226,8 @@ async fn concurrent_requests_with_one_expired_session_all_succeed(srv: &TestServ
     }
 }
 
-async fn the_refresh_records_the_request_device_info(srv: &TestServer) {
-    let who = account(srv).await;
-    let response = post(
-        srv,
-        protected_path(),
-        Some(format!("refresh_token={}", who.refresh_token)),
-        Some("203.0.113.9"),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let rotated = set_cookie_value(&response, "refresh_token").unwrap();
-    let hash = krausen_auth::token_service::hash_refresh_token(&rotated);
+async fn refresh_token_ip(srv: &TestServer, raw_refresh_token: &str) -> Option<String> {
+    let hash = krausen_auth::token_service::hash_refresh_token(raw_refresh_token);
     #[derive(sqlx::FromRow)]
     struct Row {
         ip_address: Option<String>,
@@ -249,7 +239,41 @@ async fn the_refresh_records_the_request_device_info(srv: &TestServer) {
         &hash
     )
     .unwrap();
-    assert_eq!(row.ip_address.as_deref(), Some("203.0.113.9"));
+    row.ip_address
+}
+
+async fn the_refresh_records_the_request_device_info(srv: &TestServer) {
+    let who = account(srv).await;
+    let response = post(
+        srv,
+        protected_path(),
+        Some(format!("refresh_token={}", who.refresh_token)),
+        Some("203.0.113.9"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let rotated = set_cookie_value(&response, "refresh_token").unwrap();
+    assert_eq!(
+        refresh_token_ip(srv, &rotated).await.as_deref(),
+        Some("203.0.113.9")
+    );
+}
+
+async fn the_refresh_records_the_connection_address_without_proxy_headers(srv: &TestServer) {
+    let who = account(srv).await;
+    let response = post(
+        srv,
+        protected_path(),
+        Some(format!("refresh_token={}", who.refresh_token)),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let rotated = set_cookie_value(&response, "refresh_token").unwrap();
+    assert_eq!(
+        refresh_token_ip(srv, &rotated).await.as_deref(),
+        Some("127.0.0.1")
+    );
 }
 
 common::both_backends!(
@@ -262,4 +286,5 @@ common::both_backends!(
     logout_is_never_refreshed,
     concurrent_requests_with_one_expired_session_all_succeed,
     the_refresh_records_the_request_device_info,
+    the_refresh_records_the_connection_address_without_proxy_headers,
 );

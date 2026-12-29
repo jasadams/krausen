@@ -47,8 +47,9 @@ pub async fn accept_terms(
         .as_deref()
         .ok_or_else(|| ServerFnError::new("Encryption key not available"))?;
 
-    let device = super::auth::extract_device_info_with_header(
+    let device = super::auth::extract_device_info(
         &headers,
+        ctx.peer_addr,
         ctx.config.client_ip_header.as_ref(),
     );
 

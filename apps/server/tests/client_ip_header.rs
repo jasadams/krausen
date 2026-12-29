@@ -195,7 +195,7 @@ async fn configured_header_applies_to_refresh_session_records(srv: &TestServer) 
     );
 }
 
-async fn missing_or_invalid_configured_header_never_falls_back(srv: &TestServer) {
+async fn missing_or_invalid_configured_header_uses_connection_address(srv: &TestServer) {
     let who = password_account(srv).await;
 
     let cases: [&[(&str, &str)]; 2] = [
@@ -216,10 +216,22 @@ async fn missing_or_invalid_configured_header_never_falls_back(srv: &TestServer)
         expect_login_body(response, "Success").await;
         assert_eq!(
             session_ip(srv, &refresh).await.as_deref(),
-            Some("unknown"),
-            "a missing or invalid configured header must not fall back to X-Real-IP or X-Forwarded-For"
+            Some("127.0.0.1"),
+            "a missing or invalid configured header must use the connection address, not X-Real-IP or X-Forwarded-For"
         );
     }
+}
+
+async fn default_setting_without_headers_uses_connection_address(srv: &TestServer) {
+    let who = password_account(srv).await;
+    let response = login(srv, &who, &who.password, &[]).await;
+    let refresh = set_cookie_value(&response, "refresh_token").expect("refresh cookie");
+    expect_login_body(response, "Success").await;
+    assert_eq!(
+        session_ip(srv, &refresh).await.as_deref(),
+        Some("127.0.0.1"),
+        "with the setting absent and no proxy headers the connection address must be recorded"
+    );
 }
 
 common::both_backends!(
@@ -227,13 +239,16 @@ common::both_backends!(
     configured_header_drives_the_sign_in_limit,
     configured_header_is_recorded_in_session_records,
     configured_header_applies_to_refresh_session_records,
-    missing_or_invalid_configured_header_never_falls_back,
+    missing_or_invalid_configured_header_uses_connection_address,
 );
 
-#[test]
-fn invalid_client_ip_header_stops_startup_with_a_clear_message() {
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_krausen"))
-        .env("CLIENT_IP_HEADER", "CF Connecting IP")
+common::both_backends!(default_setting_without_headers_uses_connection_address);
+
+fn run_server_with_client_ip_header(
+    value: impl AsRef<std::ffi::OsStr>,
+) -> std::process::Output {
+    std::process::Command::new(env!("CARGO_BIN_EXE_krausen"))
+        .env("CLIENT_IP_HEADER", value)
         .env("DATABASE_URL", "not a database url")
         .env("JWT_SECRET_KEY", "test-secret-at-least-32-bytes-long")
         .env(
@@ -242,11 +257,34 @@ fn invalid_client_ip_header_stops_startup_with_a_clear_message() {
         )
         .env_remove("RUST_LOG")
         .output()
-        .expect("run the server binary");
+        .expect("run the server binary")
+}
+
+#[test]
+fn invalid_client_ip_header_stops_startup_with_a_clear_message() {
+    for value in ["CF Connecting IP", ""] {
+        let output = run_server_with_client_ip_header(value);
+        assert!(!output.status.success(), "startup must fail for {value:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("CLIENT_IP_HEADER") && stderr.contains("valid HTTP header name"),
+            "stderr for {value:?} must name CLIENT_IP_HEADER and explain why it was rejected: {stderr}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn non_unicode_client_ip_header_stops_startup_with_a_clear_message() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+
+    let value = OsString::from_vec(vec![b'X', 0xff]);
+    let output = run_server_with_client_ip_header(value);
     assert!(!output.status.success(), "startup must fail");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("CLIENT_IP_HEADER") && stderr.contains("valid HTTP header name"),
-        "stderr must name CLIENT_IP_HEADER and explain why it was rejected: {stderr}"
+        stderr.contains("CLIENT_IP_HEADER") && stderr.contains("not valid Unicode"),
+        "stderr must name CLIENT_IP_HEADER and explain the encoding error: {stderr}"
     );
 }
