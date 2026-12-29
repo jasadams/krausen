@@ -23,9 +23,14 @@ not `https`. Rate limits are fixed windows per client address: sign-in 10 per 90
 seconds, sign-up 5 per 3600 seconds and refresh 30 per 300 seconds. Per-account values
 (5, 1 and 20) and the API-call bucket (1000 per address and 500 per account in 60
 seconds) are configured but not enforced, because no call site passes a user id or
-uses that bucket (Kyomi's call sites are the same). Behind a reverse proxy, set
-`X-Real-IP`: the refresh limit takes the address from that header, and without it all
-clients share one bucket.
+uses that bucket (Kyomi's call sites are the same). Set `CLIENT_IP_HEADER` to the
+header your reverse proxy always overwrites with the visitor's address (for example
+`X-Client-IP`); then only that header is read, and a missing or invalid value
+falls back to the connection address (or `unknown`) rather than another header. Only
+name a header that your proxy always overwrites, or visitors can fake their address.
+An invalid header name stops startup with a message. When `CLIENT_IP_HEADER` is
+unset, the address comes from `X-Real-IP`, then the first `X-Forwarded-For` entry,
+then the connection address.
 
 Switching workspace (`switch_workspace`) requires an active membership in the target
 workspace, saves it as the account's last workspace and re-mints the browser session
@@ -109,8 +114,11 @@ are never refreshed. The page also posts to `/api/v1/auth/refresh` before the ap
 starts. There is no cross-tab lock: tabs that refresh the same cookie at once all
 succeed because a replaced refresh token stays valid for the grace period above, so
 sessions also refresh on origins without `navigator.locks` (plain-HTTP LAN addresses).
-The client address recorded for a session and used for rate limits comes from `X-Real-IP`,
-then the first `X-Forwarded-For` entry, and is `unknown` when neither is a valid address.
+The client address recorded for a session and used for rate limits comes from
+`CLIENT_IP_HEADER` when set, otherwise `X-Real-IP` and then the first
+`X-Forwarded-For` entry, falling back to the connection address where available and
+`unknown` otherwise. With `CLIENT_IP_HEADER` set, a missing or invalid value never
+falls back to another header, and the name must be a valid HTTP header name at startup.
 
 There is no public passkey signup. A passkey is added by a signed-in account (Settings >
 Security) or re-registered through passkey recovery: a verified account requests a recovery

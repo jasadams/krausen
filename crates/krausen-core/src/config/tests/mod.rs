@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+mod client_ip_header;
 mod smtp_settings;
 
 /// `config.rs`'s own source, for the guard tests that pin which call sites

@@ -41,7 +41,10 @@ async fn refresh_token(
     .to_string();
 
     // Rate limit check
-    let device = krausen_auth::request_meta::extract_device_info(&headers);
+    let device = krausen_auth::request_meta::extract_device_info_with_header(
+        &headers,
+        state.config.client_ip_header.as_ref(),
+    );
     let ip = device.ip_address.as_deref().unwrap_or("0.0.0.0");
     let rate_result = rate_limiter::check_rate_limit(&state.kv, ip, "refresh", None).await?;
     if !rate_result.allowed {

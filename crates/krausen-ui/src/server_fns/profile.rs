@@ -159,7 +159,10 @@ pub async fn accept_invitation(invitation_id: String) -> Result<(), ServerFnErro
     let headers: axum::http::HeaderMap = leptos_axum::extract()
         .await
         .map_err(|e| ServerFnError::new(format!("Failed to extract headers: {e}")))?;
-    let device = super::auth::extract_device_info(&headers);
+    let device = super::auth::extract_device_info_with_header(
+        &headers,
+        ctx.config.client_ip_header.as_ref(),
+    );
 
     let session = match ctx.kv.clone() {
         Some(kv) => {

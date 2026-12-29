@@ -145,8 +145,9 @@ impl AuthFlowContext {
             leptos::prelude::ServerFnError::new(format!("Failed to extract headers: {e}"))
         })?;
         let kv = ctx.kv()?;
-        let ip = auth::extract_client_ip(&headers);
-        let device = auth::extract_device_info(&headers);
+        let client_ip_header = ctx.config.client_ip_header.as_ref();
+        let ip = auth::extract_client_ip_with_header(&headers, client_ip_header);
+        let device = auth::extract_device_info_with_header(&headers, client_ip_header);
         Ok(Self {
             ctx,
             kv,

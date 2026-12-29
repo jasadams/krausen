@@ -118,6 +118,13 @@ impl Drop for TestServer {
 }
 
 pub async fn start(db: &DbPool) -> TestServer {
+    start_with_client_ip_header(db, None).await
+}
+
+pub async fn start_with_client_ip_header(
+    db: &DbPool,
+    client_ip_header: Option<&str>,
+) -> TestServer {
     let _ = krausen_core::constants::load_with_fallback();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://localhost:{}", listener.local_addr().unwrap().port());
@@ -125,6 +132,10 @@ pub async fn start(db: &DbPool) -> TestServer {
     config.base_url = base.clone();
     config.frontend_url = base.clone();
     config.jwt_secret = SECRET.into();
+    config.client_ip_header = client_ip_header.map(|name| {
+        axum::http::HeaderName::from_bytes(name.as_bytes())
+            .unwrap_or_else(|e| panic!("invalid test header name {name:?}: {e}"))
+    });
     let kv = krausen_core::kv_store_memory::InMemoryKVStore::new_pool();
     let webauthn = krausen_auth::webauthn::build_webauthn(
         "localhost",

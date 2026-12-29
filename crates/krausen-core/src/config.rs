@@ -2,7 +2,34 @@
 
 //! Application configuration loaded from environment variables.
 
+use axum::http::HeaderName;
 use std::env;
+
+/// Parse and validate the optional `CLIENT_IP_HEADER` setting.
+///
+/// An unset variable keeps the default header precedence. When set, the value
+/// must be a valid HTTP header field name such as `X-Real-IP` or
+/// `X-Client-IP`; an empty or malformed value is a startup error naming the
+/// setting and the offending value.
+fn parse_client_ip_header(raw: Option<&str>) -> Result<Option<HeaderName>, String> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let name = raw.trim();
+    if name.is_empty() {
+        return Err(
+            "CLIENT_IP_HEADER is set but empty; set it to a valid HTTP header name such \
+             as X-Real-IP or X-Client-IP, or unset it"
+                .into(),
+        );
+    }
+    HeaderName::from_bytes(name.as_bytes()).map(Some).map_err(|_| {
+        format!(
+            "CLIENT_IP_HEADER={raw:?} is not a valid HTTP header name; use a header \
+             name such as X-Real-IP or X-Client-IP"
+        )
+    })
+}
 
 /// Deployment mode for the Krausen backend.
 ///
@@ -192,6 +219,15 @@ pub struct Config {
 
     /// Backend base URL for constructing OAuth redirect URIs
     pub base_url: String,
+
+    // ── Request metadata ────────────────────────────────────────────────
+    /// Header named by `CLIENT_IP_HEADER`, validated once at startup.
+    ///
+    /// `None` keeps the default precedence (`X-Real-IP`, then the first
+    /// `X-Forwarded-For` entry). When `Some`, only this header is read for the
+    /// visitor's address; missing or invalid values do not fall back to any
+    /// other header.
+    pub client_ip_header: Option<HeaderName>,
 }
 
 impl Config {
@@ -199,6 +235,10 @@ impl Config {
     ///
     /// Panics on missing required variables — fail fast at startup.
     pub fn from_env() -> Self {
+        let client_ip_header_value = env::var("CLIENT_IP_HEADER").ok();
+        let client_ip_header = parse_client_ip_header(client_ip_header_value.as_deref())
+            .unwrap_or_else(|message| panic!("{message}"));
+
         // Determine deployment mode.
         // KRAUSEN_MODE takes precedence; fall back to SELF_HOSTED for backward compat.
         let mode = match env::var("KRAUSEN_MODE").unwrap_or_default().to_lowercase().as_str() {
@@ -271,6 +311,7 @@ impl Config {
                 .unwrap_or_else(|_| "support@krausen.ai".into()),
             frontend_url,
             base_url,
+            client_ip_header,
         }
     }
 
@@ -301,6 +342,7 @@ impl Config {
             support_email: "test@krausen.ai".into(),
             frontend_url: "http://localhost:5173".into(),
             base_url: "http://localhost:8003".into(),
+            client_ip_header: None,
         }
     }
 }

@@ -154,6 +154,15 @@ GOOGLE_OAUTH_CLIENT_SECRET=...
 # WebAuthn (optional, derived from FRONTEND_URL by default)
 WEBAUTHN_RP_ID=localhost
 WEBAUTHN_RP_NAME=Krausen
+
+# Client address header (optional)
+# Header your reverse proxy overwrites with each visitor's address. When unset,
+# the server reads X-Real-IP, then the first X-Forwarded-For entry, then the
+# connection address. When set, only this header is read; a missing or invalid
+# value uses the connection address (or "unknown") and never another header.
+# An invalid header name stops startup. WARNING: only name a header that your
+# proxy always overwrites, or visitors can fake their address.
+CLIENT_IP_HEADER=X-Client-IP
 ```
 
 ### Build and Run

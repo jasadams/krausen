@@ -524,7 +524,8 @@ pub async fn passkey_recovery_start(email: String) -> Result<(), ServerFnError> 
         .clone()
         .ok_or_else(|| ServerFnError::new("KV store not available"))?;
 
-    let ip = extract_client_ip(&headers);
+    let client_ip_header = ctx.config.client_ip_header.as_ref();
+    let ip = extract_client_ip_with_header(&headers, client_ip_header);
     let email = email.to_lowercase();
     let email = email.trim();
 
@@ -718,8 +719,9 @@ pub async fn passkey_login_complete(
     let headers: axum::http::HeaderMap = leptos_axum::extract()
         .await
         .map_err(|e| ServerFnError::new(format!("Failed to extract headers: {e}")))?;
-    let ip = extract_client_ip(&headers);
-    let device = extract_device_info(&headers);
+    let client_ip_header = ctx.config.client_ip_header.as_ref();
+    let ip = extract_client_ip_with_header(&headers, client_ip_header);
+    let device = extract_device_info_with_header(&headers, client_ip_header);
 
     let result = passkey_login_complete_service(krausen_auth::auth_service::PasskeyLoginCompleteParams {
         db: &ctx.db,
@@ -873,7 +875,7 @@ pub async fn passkey_recovery_complete(
     let headers: axum::http::HeaderMap = leptos_axum::extract()
         .await
         .map_err(|e| ServerFnError::new(format!("Failed to extract headers: {e}")))?;
-    let device = extract_device_info(&headers);
+    let device = extract_device_info_with_header(&headers, ctx.config.client_ip_header.as_ref());
     let recovery_session_token =
         krausen_auth::cookies::get_cookie_value(&headers, "recovery_session");
 
@@ -952,26 +954,44 @@ pub(crate) fn set_session_cookies(sess: &krausen_auth::session::AuthenticatedSes
     }
 }
 
-/// Extract the client IP from request headers.
+/// Extract the client IP from request headers using the default precedence.
 ///
 /// Delegates to the canonical `krausen_auth::request_meta::extract_client_ip`.
+/// Production call sites use [`extract_client_ip_with_header`] so the
+/// `CLIENT_IP_HEADER` setting applies; this default-precedence wrapper remains
+/// for the unit tests that pin that default path.
 ///
 /// No peer address is available here without extending the server-fn
 /// extraction path (`leptos_axum::extract`) to pull `ConnectInfo<SocketAddr>`,
-/// so `None` is passed explicitly. In production (behind a reverse proxy),
-/// `X-Real-IP` is set, so this is safe; without a reverse proxy, rate limiting
-/// keys all requests to `"unknown"`.
-#[cfg(feature = "ssr")]
+/// so `None` is passed explicitly.
+#[cfg(all(test, feature = "ssr"))]
 pub(crate) fn extract_client_ip(headers: &axum::http::HeaderMap) -> String {
     krausen_auth::request_meta::extract_client_ip(headers, None)
 }
 
-/// Extract device info from request headers.
+/// Extract the client IP using the configured header when set.
 ///
-/// Delegates to the canonical `krausen_auth::request_meta::extract_device_info`.
+/// Delegates to the canonical
+/// `krausen_auth::request_meta::extract_client_ip_with_header`, passing no peer
+/// address for the same reason as [`extract_client_ip`].
 #[cfg(feature = "ssr")]
-pub(crate) fn extract_device_info(headers: &axum::http::HeaderMap) -> krausen_auth::token_service::DeviceInfo {
-    krausen_auth::request_meta::extract_device_info(headers)
+pub(crate) fn extract_client_ip_with_header(
+    headers: &axum::http::HeaderMap,
+    client_ip_header: Option<&axum::http::HeaderName>,
+) -> String {
+    krausen_auth::request_meta::extract_client_ip_with_header(headers, None, client_ip_header)
+}
+
+/// Extract device info using the configured client-IP header when set.
+///
+/// Delegates to
+/// `krausen_auth::request_meta::extract_device_info_with_header`.
+#[cfg(feature = "ssr")]
+pub(crate) fn extract_device_info_with_header(
+    headers: &axum::http::HeaderMap,
+    client_ip_header: Option<&axum::http::HeaderName>,
+) -> krausen_auth::token_service::DeviceInfo {
+    krausen_auth::request_meta::extract_device_info_with_header(headers, client_ip_header)
 }
 
 /// The one INFO line `recovery_start`'s fire-and-forget send task emits
