@@ -81,7 +81,11 @@ async fn concurrent_expiry_and_browser_tabs_remain_usable() {
     let router = krausen_server::build_router(state.clone())
         .route("/test-refresh", get(page))
         .route("/test-probe", get(probe).with_state(state));
-    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let server = tokio::spawn(async move {
+        axum::serve(listener, krausen_server::wrap_service(router))
+            .await
+            .unwrap()
+    });
     let email = format!("{}@example.test", uuid::Uuid::new_v4());
     let user = user_service::create_user(&db, &email, Some("test"), true)
         .await

@@ -14,11 +14,12 @@
 
 use axum::{
     Form, Json, Router,
-    extract::{Path, Query, State},
+    extract::{ConnectInfo, Path, Query, State},
     http::{HeaderMap, HeaderValue, StatusCode, header::SET_COOKIE},
     response::{Html, IntoResponse, Redirect, Response},
     routing::{get, post},
 };
+use std::net::SocketAddr;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{Duration, Utc};
 use krausen_auth::{jwt, redis_ops, request_meta, token_service, user_service};
@@ -78,9 +79,10 @@ fn base_url(state: &AppState) -> String {
 
 /// Build the base URL from request headers (X-Forwarded-Proto + Host).
 ///
-/// When behind nginx/proxy, the client's actual URL may differ from `config.base_url`.
-/// MCP clients (Cursor) validate that the protected resource URL matches
-/// the URL they connected to, so we must return the URL as seen by the client.
+/// When a reverse proxy sets `X-Forwarded-Proto` and `Host`, the client's actual
+/// URL may differ from `config.base_url`. MCP clients (Cursor) validate that the
+/// protected resource URL matches the URL they connected to, so we must return
+/// the URL as seen by the client.
 fn base_url_from_request(headers: &HeaderMap, state: &AppState) -> String {
     let scheme = headers
         .get("x-forwarded-proto")
@@ -542,6 +544,7 @@ struct TokenResponse {
 /// `POST /api/v1/oauth/token` — OAuth 2.0 Token Endpoint.
 async fn oauth_token(
     State(state): State<AppState>,
+    ConnectInfo(peer_addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     Form(params): Form<TokenRequest>,
 ) -> Result<Json<TokenResponse>, RouteError> {
@@ -555,10 +558,12 @@ async fn oauth_token(
     let _client = lookup_active_client(&state, &params.client_id).await?;
 
     match params.grant_type.as_str() {
-        "authorization_code" => handle_authorization_code(&state, &headers, &params)
-            .await
-            .map(Json)
-            .map_err(RouteError::from),
+        "authorization_code" => {
+            handle_authorization_code(&state, &headers, peer_addr, &params)
+                .await
+                .map(Json)
+                .map_err(RouteError::from)
+        }
         "refresh_token" => handle_refresh_token(&state, &headers, &params)
             .await
             .map(Json)
@@ -575,6 +580,7 @@ async fn oauth_token(
 async fn handle_authorization_code(
     state: &AppState,
     headers: &HeaderMap,
+    peer_addr: SocketAddr,
     params: &TokenRequest,
 ) -> Result<TokenResponse, (StatusCode, Json<serde_json::Value>)> {
     let code = params.code.as_deref().ok_or_else(|| {
@@ -699,7 +705,12 @@ async fn handle_authorization_code(
     let raw_refresh = jwt::create_refresh_token();
     let token_hash = token_service::hash_refresh_token(&raw_refresh);
     let expires_at = Utc::now() + Duration::days(jwt_config.refresh_token_expire_days);
-    let device_info = extract_device_info(headers, Some(&params.client_id));
+    let device_info = extract_device_info(
+        headers,
+        Some(peer_addr),
+        Some(&params.client_id),
+        state.config.client_ip_header.as_ref(),
+    );
     let family_id = token_service::generate_family_id();
 
     token_service::store_refresh_token(
@@ -1122,11 +1133,12 @@ fn valid_registration_redirect(uri: &str) -> bool {
 
 /// Extract device info from request headers (for refresh token storage).
 ///
-/// Wraps the canonical `krausen_auth::request_meta::extract_device_info` and
-/// attaches the registered OAuth `client_id` this refresh token was issued
-/// to — MCP client token storage needs to record which client requested the
-/// token, which the generic extractor has no way to know. It now only adds
-/// the one field the canonical version doesn't have.
+/// Wraps the canonical `krausen_auth::request_meta::extract_device_info`
+/// (passing the connection peer and configured `CLIENT_IP_HEADER`) and attaches
+/// the registered OAuth `client_id` this refresh token was issued to — MCP
+/// client token storage needs to record which client requested the token,
+/// which the generic extractor has no way to know. It now only adds the one
+/// field the canonical version doesn't have.
 ///
 /// # Behaviour changed here by KYO-194 — three ways, deliberately
 ///
@@ -1136,12 +1148,13 @@ fn valid_registration_redirect(uri: &str) -> bool {
 ///
 /// 1. **Header precedence flipped.** The old code read `X-Forwarded-For`
 ///    first and fell back to `X-Real-IP`. The canonical order is the
-///    reverse. This is a **security fix**, not a regression: nginx
-///    *overwrites* `X-Real-IP` from `$remote_addr`, so a client cannot
-///    forge it, whereas it only *appends* to `X-Forwarded-For`, so a client
-///    can inject a fake first entry. The old order preferred the spoofable
-///    header, meaning an attacker could choose the IP recorded against
-///    their own refresh token.
+///    reverse. This is a **security fix**, not a regression: a reverse proxy
+///    that sets `X-Real-IP` can overwrite any client-supplied value, whereas
+///    proxies commonly *append* to `X-Forwarded-For`, so a client can inject
+///    a fake first entry. The old order preferred the spoofable header,
+///    meaning an attacker could choose the IP recorded against their own
+///    refresh token. Deployments can instead name the exact header their
+///    proxy overwrites via `CLIENT_IP_HEADER`.
 /// 2. **Malformed values are now rejected.** The old code stored whatever
 ///    string the header held; the canonical version validates with
 ///    `IpAddr::parse()` and skips anything that isn't a valid IPv4/IPv6
@@ -1156,9 +1169,12 @@ fn valid_registration_redirect(uri: &str) -> bool {
 ///    introducing a new shape. See KYO-276 for the display consequence.
 fn extract_device_info(
     headers: &HeaderMap,
+    peer_addr: Option<SocketAddr>,
     oauth_client_id: Option<&str>,
+    client_ip_header: Option<&axum::http::HeaderName>,
 ) -> token_service::DeviceInfo {
-    let mut device_info = request_meta::extract_device_info(headers);
+    let mut device_info =
+        request_meta::extract_device_info(headers, peer_addr, client_ip_header);
     device_info.oauth_client_id = oauth_client_id.map(|s| s.to_string());
     device_info
 }

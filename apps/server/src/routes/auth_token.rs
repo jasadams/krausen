@@ -13,7 +13,14 @@
 //! which requires a real HTTP handler — Leptos server functions cannot set
 //! arbitrary response headers.
 
-use axum::{Json, Router, extract::State, http::HeaderMap, response::IntoResponse, routing::post};
+use axum::{
+    Json, Router,
+    extract::{ConnectInfo, State},
+    http::HeaderMap,
+    response::IntoResponse,
+    routing::post,
+};
+use std::net::SocketAddr;
 
 use krausen_auth::{cookies, rate_limiter, token_refresh};
 
@@ -30,6 +37,7 @@ pub fn routes() -> Router<AppState> {
 
 async fn refresh_token(
     State(state): State<AppState>,
+    ConnectInfo(peer_addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, krausen_core::Error> {
     // Get refresh token from cookie
@@ -41,7 +49,11 @@ async fn refresh_token(
     .to_string();
 
     // Rate limit check
-    let device = krausen_auth::request_meta::extract_device_info(&headers);
+    let device = krausen_auth::request_meta::extract_device_info(
+        &headers,
+        Some(peer_addr),
+        state.config.client_ip_header.as_ref(),
+    );
     let ip = device.ip_address.as_deref().unwrap_or("0.0.0.0");
     let rate_result = rate_limiter::check_rate_limit(&state.kv, ip, "refresh", None).await?;
     if !rate_result.allowed {

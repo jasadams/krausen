@@ -118,6 +118,13 @@ impl Drop for TestServer {
 }
 
 pub async fn start(db: &DbPool) -> TestServer {
+    start_with_client_ip_header(db, None).await
+}
+
+pub async fn start_with_client_ip_header(
+    db: &DbPool,
+    client_ip_header: Option<&str>,
+) -> TestServer {
     let _ = krausen_core::constants::load_with_fallback();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://localhost:{}", listener.local_addr().unwrap().port());
@@ -125,6 +132,10 @@ pub async fn start(db: &DbPool) -> TestServer {
     config.base_url = base.clone();
     config.frontend_url = base.clone();
     config.jwt_secret = SECRET.into();
+    config.client_ip_header = client_ip_header.map(|name| {
+        axum::http::HeaderName::from_bytes(name.as_bytes())
+            .unwrap_or_else(|e| panic!("invalid test header name {name:?}: {e}"))
+    });
     let kv = krausen_core::kv_store_memory::InMemoryKVStore::new_pool();
     let webauthn = krausen_auth::webauthn::build_webauthn(
         "localhost",
@@ -143,9 +154,12 @@ pub async fn start(db: &DbPool) -> TestServer {
         mcp_sessions: krausen_auth::mcp_session_manager::MCPSessionManager::new(kv.clone()),
     };
     let handle = tokio::spawn(async move {
-        axum::serve(listener, krausen_server::build_router(state))
-            .await
-            .unwrap()
+        axum::serve(
+            listener,
+            krausen_server::wrap_service(krausen_server::build_router(state)),
+        )
+        .await
+        .unwrap()
     });
     TestServer {
         base,
@@ -190,9 +204,10 @@ pub async fn account(srv: &TestServer) -> Account {
         &workspace_id
     )
     .unwrap();
-    let browser = session::create_authenticated_session(&srv.db, &srv.kv, &srv.secret, &user, &device())
-        .await
-        .unwrap();
+    let browser =
+        session::create_authenticated_session(&srv.db, &srv.kv, &srv.secret, &user, &device())
+            .await
+            .unwrap();
     Account {
         user_id: user.user_id.clone(),
         email,
@@ -203,26 +218,72 @@ pub async fn account(srv: &TestServer) -> Account {
     }
 }
 
-/// Register each `async fn(&TestServer)` scenario as a SQLite and a PostgreSQL test.
-macro_rules! both_backends {
-    ($($scenario:ident),+ $(,)?) => {
+/// Return a named cookie value from a response's `Set-Cookie` headers.
+pub fn set_cookie_value(response: &reqwest::Response, name: &str) -> Option<String> {
+    response
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .find_map(|v| v.strip_prefix(&format!("{name}=")))
+        .and_then(|v| v.split(';').next())
+        .map(str::to_owned)
+}
+
+/// Return the client address recorded for a raw refresh token.
+pub async fn refresh_token_ip(srv: &TestServer, raw_refresh_token: &str) -> Option<String> {
+    let hash = krausen_auth::token_service::hash_refresh_token(raw_refresh_token);
+    #[derive(sqlx::FromRow)]
+    struct Row {
+        ip_address: Option<String>,
+    }
+    let row = krausen_core::db_fetch_one!(
+        &srv.db,
+        Row,
+        "SELECT ip_address FROM refresh_tokens WHERE token_hash = $1",
+        &hash
+    )
+    .unwrap();
+    row.ip_address
+}
+
+/// Register each `async fn(&TestServer)` scenario as a SQLite and a PostgreSQL
+/// test, starting the server through `$start`.
+macro_rules! both_backends_with_start {
+    ($start:expr; $($scenario:ident),+ $(,)?) => {
         $(
             mod $scenario {
                 #[tokio::test]
                 async fn sqlite() {
                     let db = $crate::common::sqlite_db().await;
-                    let srv = $crate::common::start(&db).await;
+                    let srv = ($start)(&db).await;
                     super::$scenario(&srv).await;
                 }
 
                 #[tokio::test]
                 async fn postgres() {
                     let db = $crate::common::postgres_db().await;
-                    let srv = $crate::common::start(&db).await;
+                    let srv = ($start)(&db).await;
                     super::$scenario(&srv).await;
                 }
             }
         )+
+    };
+}
+pub(crate) use both_backends_with_start;
+
+/// Register each `async fn(&TestServer)` scenario as a SQLite and a PostgreSQL
+/// test using the default server configuration, or with `CLIENT_IP_HEADER`
+/// when a header is given before the scenarios.
+macro_rules! both_backends {
+    ($header:expr; $($scenario:ident),+ $(,)?) => {
+        $crate::common::both_backends_with_start!(
+            |db| $crate::common::start_with_client_ip_header(db, Some($header));
+            $($scenario),+
+        );
+    };
+    ($($scenario:ident),+ $(,)?) => {
+        $crate::common::both_backends_with_start!($crate::common::start; $($scenario),+);
     };
 }
 pub(crate) use both_backends;

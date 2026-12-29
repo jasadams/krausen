@@ -6,7 +6,7 @@
 
 mod common;
 
-use common::{Account, TestServer, account};
+use common::{Account, TestServer, account, set_cookie_value};
 use krausen_auth::{jwt, user_service};
 use leptos::server_fn::ServerFn;
 use reqwest::StatusCode;
@@ -24,17 +24,6 @@ async fn switch(srv: &TestServer, who: &Account, workspace_id: &str) -> reqwest:
         .send()
         .await
         .unwrap()
-}
-
-fn set_cookie(response: &reqwest::Response, name: &str) -> Option<String> {
-    response
-        .headers()
-        .get_all("set-cookie")
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .find_map(|v| v.strip_prefix(&format!("{name}=")))
-        .and_then(|v| v.split(';').next())
-        .map(str::to_owned)
 }
 
 async fn last_workspace(srv: &TestServer, user_id: &str) -> Option<String> {
@@ -58,8 +47,8 @@ async fn a_member_can_switch_and_the_session_is_re_minted(srv: &TestServer) {
     .unwrap();
     let response = switch(srv, &who, &second).await;
     assert_eq!(response.status(), StatusCode::OK);
-    let access = set_cookie(&response, "access_token").expect("re-minted access cookie");
-    assert!(set_cookie(&response, "refresh_token").is_some(), "re-minted refresh cookie");
+    let access = set_cookie_value(&response, "access_token").expect("re-minted access cookie");
+    assert!(set_cookie_value(&response, "refresh_token").is_some(), "re-minted refresh cookie");
     let claims = jwt::validate_token(&access, &srv.secret).unwrap().claims;
     assert_eq!(claims.extra["workspace_id"], second.as_str());
     assert_eq!(last_workspace(srv, &who.user_id).await.as_deref(), Some(second.as_str()));
@@ -69,8 +58,8 @@ async fn a_member_can_switch_and_the_session_is_re_minted(srv: &TestServer) {
 async fn assert_refused(srv: &TestServer, who: &Account, target: &str, why: &str) {
     let before = last_workspace(srv, &who.user_id).await;
     let response = switch(srv, who, target).await;
-    assert!(set_cookie(&response, "access_token").is_none(), "{why}: no session minted");
-    assert!(set_cookie(&response, "refresh_token").is_none(), "{why}: no session minted");
+    assert!(set_cookie_value(&response, "access_token").is_none(), "{why}: no session minted");
+    assert!(set_cookie_value(&response, "refresh_token").is_none(), "{why}: no session minted");
     assert_eq!(
         last_workspace(srv, &who.user_id).await,
         before,

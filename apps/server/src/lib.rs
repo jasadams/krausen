@@ -9,7 +9,7 @@ pub mod state;
 
 use std::net::SocketAddr;
 
-use axum::Router;
+use axum::{Router, extract::ConnectInfo};
 use tower::Layer;
 use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::normalize_path::NormalizePathLayer;
@@ -33,6 +33,7 @@ pub fn build_router(state: state::AppState) -> Router {
             let server_ctx = krausen_ui::server_fns::ServerContext {
                 db: state.db.clone(),
                 config: state.config.clone(),
+                peer_addr: None,
                 auth_state: krausen_auth::middleware::AuthState::from_ref(&state),
                 encryption_key: Some(state.encryption_key.clone()),
                 kv: Some(state.kv.clone()),
@@ -42,7 +43,11 @@ pub fn build_router(state: state::AppState) -> Router {
                 mcp_sessions: Some(state.mcp_sessions.clone()),
             };
             move |req: axum::http::Request<axum::body::Body>| {
-                let ctx = server_ctx.clone();
+                let mut ctx = server_ctx.clone();
+                ctx.peer_addr = req
+                    .extensions()
+                    .get::<ConnectInfo<SocketAddr>>()
+                    .map(|info| info.0);
                 async move {
                     leptos_axum::handle_server_fns_with_context(
                         move || {

@@ -23,11 +23,12 @@
 
 use axum::{
     body::Body,
-    extract::State,
+    extract::{ConnectInfo, State},
     http::{HeaderMap, HeaderValue, Request},
     middleware::Next,
     response::Response,
 };
+use std::net::SocketAddr;
 
 use crate::state::AppState;
 
@@ -65,7 +66,15 @@ pub async fn auth_refresh_middleware(
     let refresh_cookie = extract_cookie(req.headers(), refresh_cookie_name);
 
     let refreshed = if let Some(refresh_value) = refresh_cookie {
-        let device = krausen_auth::request_meta::extract_device_info(req.headers());
+        let peer_addr = req
+            .extensions()
+            .get::<ConnectInfo<SocketAddr>>()
+            .map(|info| info.0);
+        let device = krausen_auth::request_meta::extract_device_info(
+            req.headers(),
+            peer_addr,
+            state.config.client_ip_header.as_ref(),
+        );
         match krausen_auth::token_refresh::refresh_tokens(
             &state.db,
             &state.config.jwt_secret,

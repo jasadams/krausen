@@ -65,9 +65,12 @@ async fn exercise(db: DbPool) {
         mcp_sessions: krausen_auth::mcp_session_manager::MCPSessionManager::new(kv.clone()),
     };
     let server = tokio::spawn(async move {
-        axum::serve(listener, krausen_server::build_router(state))
-            .await
-            .unwrap()
+        axum::serve(
+            listener,
+            krausen_server::wrap_service(krausen_server::build_router(state)),
+        )
+        .await
+        .unwrap()
     });
     let suffix = uuid::Uuid::new_v4();
     let email = format!("{suffix}@example.test");

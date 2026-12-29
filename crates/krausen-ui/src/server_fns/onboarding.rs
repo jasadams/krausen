@@ -47,7 +47,11 @@ pub async fn accept_terms(
         .as_deref()
         .ok_or_else(|| ServerFnError::new("Encryption key not available"))?;
 
-    let device = super::auth::extract_device_info(&headers);
+    let device = super::auth::extract_device_info(
+        &headers,
+        ctx.peer_addr,
+        ctx.config.client_ip_header.as_ref(),
+    );
 
     let outcome = krausen_auth::onboarding_service::accept_terms(
         &ctx.db,

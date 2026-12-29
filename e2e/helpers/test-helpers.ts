@@ -712,8 +712,9 @@ export function allowSignup(email: string): string | null {
  * right in production and wrong for a suite that creates a user per test: with
  * every request arriving from 127.0.0.1 the later tests get throttled rather
  * than tested. Real users come from different addresses, so give each simulated
- * one its own. The server reads `X-Real-IP` first — in production nginx sets it
- * from the TCP peer, so this header cannot be spoofed from outside.
+ * one its own. By default the server reads `X-Real-IP` first, then the first
+ * `X-Forwarded-For` entry; a deployment can set `CLIENT_IP_HEADER` to read only
+ * the header its reverse proxy overwrites.
  *
  * The rate limiter itself is covered by `tests/rate-limiting/`.
  */

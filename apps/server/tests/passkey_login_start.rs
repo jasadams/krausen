@@ -44,9 +44,12 @@ async fn passkey_login_start_stores_a_challenge_bound_to_the_login_purpose() {
         mcp_sessions: krausen_auth::mcp_session_manager::MCPSessionManager::new(kv.clone()),
     };
     let server = tokio::spawn(async move {
-        axum::serve(listener, krausen_server::build_router(state))
-            .await
-            .unwrap()
+        axum::serve(
+            listener,
+            krausen_server::wrap_service(krausen_server::build_router(state)),
+        )
+        .await
+        .unwrap()
     });
 
     let url = format!(
