@@ -1127,11 +1127,13 @@ fn valid_registration_redirect(uri: &str) -> bool {
 
 /// Extract device info from request headers (for refresh token storage).
 ///
-/// Wraps the canonical `krausen_auth::request_meta::extract_device_info` and
-/// attaches the registered OAuth `client_id` this refresh token was issued
-/// to — MCP client token storage needs to record which client requested the
-/// token, which the generic extractor has no way to know. It now only adds
-/// the one field the canonical version doesn't have.
+/// Wraps the canonical
+/// `krausen_auth::request_meta::extract_device_info_with_header` (passing the
+/// configured `CLIENT_IP_HEADER`) and attaches the registered OAuth
+/// `client_id` this refresh token was issued to — MCP client token storage
+/// needs to record which client requested the token, which the generic
+/// extractor has no way to know. It now only adds the one field the canonical
+/// version doesn't have.
 ///
 /// # Behaviour changed here by KYO-194 — three ways, deliberately
 ///
