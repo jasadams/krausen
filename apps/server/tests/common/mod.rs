@@ -230,6 +230,23 @@ pub fn set_cookie_value(response: &reqwest::Response, name: &str) -> Option<Stri
         .map(str::to_owned)
 }
 
+/// Return the client address recorded for a raw refresh token.
+pub async fn refresh_token_ip(srv: &TestServer, raw_refresh_token: &str) -> Option<String> {
+    let hash = krausen_auth::token_service::hash_refresh_token(raw_refresh_token);
+    #[derive(sqlx::FromRow)]
+    struct Row {
+        ip_address: Option<String>,
+    }
+    let row = krausen_core::db_fetch_one!(
+        &srv.db,
+        Row,
+        "SELECT ip_address FROM refresh_tokens WHERE token_hash = $1",
+        &hash
+    )
+    .unwrap();
+    row.ip_address
+}
+
 /// Register each `async fn(&TestServer)` scenario as a SQLite and a PostgreSQL
 /// test, starting the server through `$start`.
 macro_rules! both_backends_with_start {

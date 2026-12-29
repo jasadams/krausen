@@ -7,7 +7,7 @@
 
 mod common;
 
-use common::{TestServer, set_cookie_value};
+use common::{TestServer, refresh_token_ip, set_cookie_value};
 use krausen_auth::{password, user_service};
 use leptos::server_fn::ServerFn;
 use reqwest::StatusCode;
@@ -76,22 +76,6 @@ async fn expect_login_body(response: reqwest::Response, variant: &str) -> serde_
         "expected the {variant} login outcome, got: {body}"
     );
     body
-}
-
-async fn session_ip(srv: &TestServer, refresh_token: &str) -> Option<String> {
-    let hash = krausen_auth::token_service::hash_refresh_token(refresh_token);
-    #[derive(sqlx::FromRow)]
-    struct Row {
-        ip_address: Option<String>,
-    }
-    let row = krausen_core::db_fetch_one!(
-        &srv.db,
-        Row,
-        "SELECT ip_address FROM refresh_tokens WHERE token_hash = $1",
-        &hash
-    )
-    .unwrap();
-    row.ip_address
 }
 
 async fn configured_header_drives_the_sign_in_limit(srv: &TestServer) {
@@ -167,7 +151,7 @@ async fn configured_header_is_recorded_in_session_records(srv: &TestServer) {
         let refresh = set_cookie_value(&response, "refresh_token").expect("refresh cookie");
         expect_login_body(response, "Success").await;
         assert_eq!(
-            session_ip(srv, &refresh).await.as_deref(),
+            refresh_token_ip(srv, &refresh).await.as_deref(),
             Some(expected),
             "the session record must store only the configured header's address"
         );
@@ -189,7 +173,7 @@ async fn configured_header_applies_to_refresh_session_records(srv: &TestServer) 
     let refresh = set_cookie_value(&response, "refresh_token").expect("rotated refresh cookie");
     assert_ne!(refresh, who.refresh_token);
     assert_eq!(
-        session_ip(srv, &refresh).await.as_deref(),
+        refresh_token_ip(srv, &refresh).await.as_deref(),
         Some("2001:db8::99"),
         "the refresh endpoint must record only the configured header's address"
     );
@@ -215,7 +199,7 @@ async fn missing_or_invalid_configured_header_uses_connection_address(srv: &Test
         let refresh = set_cookie_value(&response, "refresh_token").expect("refresh cookie");
         expect_login_body(response, "Success").await;
         assert_eq!(
-            session_ip(srv, &refresh).await.as_deref(),
+            refresh_token_ip(srv, &refresh).await.as_deref(),
             Some("127.0.0.1"),
             "a missing or invalid configured header must use the connection address, not X-Real-IP or X-Forwarded-For"
         );
@@ -228,7 +212,7 @@ async fn default_setting_without_headers_uses_connection_address(srv: &TestServe
     let refresh = set_cookie_value(&response, "refresh_token").expect("refresh cookie");
     expect_login_body(response, "Success").await;
     assert_eq!(
-        session_ip(srv, &refresh).await.as_deref(),
+        refresh_token_ip(srv, &refresh).await.as_deref(),
         Some("127.0.0.1"),
         "with the setting absent and no proxy headers the connection address must be recorded"
     );

@@ -6,7 +6,7 @@
 
 mod common;
 
-use common::{Account, TestServer, account, set_cookie_value};
+use common::{Account, TestServer, account, refresh_token_ip, set_cookie_value};
 use krausen_auth::jwt;
 use leptos::server_fn::ServerFn;
 use reqwest::StatusCode;
@@ -224,22 +224,6 @@ async fn concurrent_requests_with_one_expired_session_all_succeed(srv: &TestServ
     for response in [a, b, c] {
         assert_eq!(response.status(), StatusCode::OK, "grace period covers concurrent refresh");
     }
-}
-
-async fn refresh_token_ip(srv: &TestServer, raw_refresh_token: &str) -> Option<String> {
-    let hash = krausen_auth::token_service::hash_refresh_token(raw_refresh_token);
-    #[derive(sqlx::FromRow)]
-    struct Row {
-        ip_address: Option<String>,
-    }
-    let row = krausen_core::db_fetch_one!(
-        &srv.db,
-        Row,
-        "SELECT ip_address FROM refresh_tokens WHERE token_hash = $1",
-        &hash
-    )
-    .unwrap();
-    row.ip_address
 }
 
 async fn the_refresh_records_the_request_device_info(srv: &TestServer) {
